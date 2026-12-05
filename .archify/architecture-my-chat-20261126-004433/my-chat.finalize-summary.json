@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "ok": false,
+  "command": "finalize",
+  "status": "skipped",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "/home/minh/Documents/my-chat/.archify/architecture-my-chat-20261126-004433/candidate.json",
+    "sha256": "1f313596f7502da3a03003129b14de2fd5395f7bd601624be725cd0f6b6afe45",
+    "bytes": 8004
+  },
+  "artifact": {
+    "path": "/home/minh/Documents/my-chat/.archify/architecture-my-chat-20261126-004433/my-chat.html",
+    "sha256": "5ed8a9c26a06e1b8d819217a4e13ab27f5e4e44eaeda7a4106dc8008c3738a62",
+    "bytes": 969070
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "skipped"
+  },
+  "failedStage": "browser-check",
+  "diagnostics": [
+    {
+      "code": "viewer/chrome-unavailable",
+      "severity": "warning",
+      "message": "No supported browser found. Install Chrome/Chromium (or Microsoft Edge), or set ARCHIFY_CHROME to its executable path.",
+      "subject": {
+        "artifact": "/home/minh/Documents/my-chat/.archify/architecture-my-chat-20261126-004433/my-chat.html"
+      },
+      "evidence": {
+        "executable": null
+      },
+      "supportedFixes": [
+        "set ARCHIFY_CHROME to a Chrome/Chromium executable (or Microsoft Edge) and rerun browser-check"
+      ]
+    }
+  ],
+  "diagnosticSummary": {
+    "total": 1,
+    "shown": 1,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/home/minh/Documents/my-chat/.archify/architecture-my-chat-20261126-004433/my-chat.finalize.json",
+    "summaryReceipt": "/home/minh/Documents/my-chat/.archify/architecture-my-chat-20261126-004433/my-chat.finalize-summary.json",
+    "browserCheckReceipt": "/home/minh/Documents/my-chat/.archify/architecture-my-chat-20261126-004433/my-chat.browser-check.json"
+  },
+  "visualReview": "not-requested",
+  "durationMs": 31475,
+  "browserCheck": {
+    "requested": true,
+    "ran": false
+  }
+}

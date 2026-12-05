@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "ae33b8fe-6c46-4689-b25a-bb4a83242302",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/home/minh/Documents/my-chat/.archify/architecture-my-chat-20261126-004433/candidate.json",
+  "output": "/home/minh/Documents/my-chat/.archify/architecture-my-chat-20261126-004433/my-chat.html",
+  "specification": {
+    "sha256": "1f313596f7502da3a03003129b14de2fd5395f7bd601624be725cd0f6b6afe45",
+    "bytes": 8004
+  },
+  "artifact": {
+    "sha256": "5ed8a9c26a06e1b8d819217a4e13ab27f5e4e44eaeda7a4106dc8008c3738a62",
+    "bytes": 969070
+  }
+}

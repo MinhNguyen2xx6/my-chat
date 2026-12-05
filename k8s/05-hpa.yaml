@@ -1,0 +1,29 @@
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: chat-backend-hpa
+  namespace: chat-prod
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: chat-backend
+  # Tạm khóa 1-1 khi chưa tích hợp @socket.io/redis-adapter; đổi thành min: 2, max: 3 sau khi bật REDIS_URL
+  minReplicas: 1
+  maxReplicas: 1
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: AverageValue
+          averageValue: 350Mi
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 180

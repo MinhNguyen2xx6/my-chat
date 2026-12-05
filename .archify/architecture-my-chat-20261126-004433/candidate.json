@@ -1,0 +1,178 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "MyChat Backend Architecture",
+    "locale": "en",
+    "output": ".archify/architecture-my-chat-20261126-004433/my-chat.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/MinhNguyen2xx6/my-chat.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "76b00d370df0d85a88945886696b1ad9c315ca83"
+    }
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "clients",
+      "type": "external",
+      "label": "Web & Mobile Clients",
+      "sublabel": "REST + Socket.IO",
+      "sources": [
+        { "path": "backend/src/server.js", "line": 25, "end_line": 32, "label": "CORS & static /uploads" },
+        { "path": "backend/src/controllers/authController.js", "line": 11, "end_line": 16, "label": "Web cookie / mobile header" }
+      ]
+    },
+    {
+      "id": "express",
+      "type": "backend",
+      "label": "Express HTTP Server",
+      "sublabel": "Port 5001 · /health · /uploads",
+      "sources": [
+        { "path": "backend/src/server.js", "line": 19, "end_line": 48, "label": "HTTP server & route mounts" },
+        { "path": "backend/ecosystem.config.js", "line": 1, "end_line": 10, "label": "PM2 single-instance config" }
+      ]
+    },
+    {
+      "id": "auth_mw",
+      "type": "security",
+      "label": "JWT Auth Middleware",
+      "sublabel": "protectedRoute · Bearer JWT",
+      "sources": [
+        { "path": "backend/src/middlewares/authMiddleware.js", "line": 4, "end_line": 36, "label": "JWT verify & user lookup" },
+        { "path": "backend/src/server.js", "line": 35, "end_line": 38, "label": "Private route gate" }
+      ]
+    },
+    {
+      "id": "auth_api",
+      "type": "backend",
+      "label": "Auth & Password API",
+      "sublabel": "/api/auth · JWT · OTP",
+      "sources": [
+        { "path": "backend/src/routes/authRoute.js", "line": 5, "end_line": 15, "label": "Public auth routes" },
+        { "path": "backend/src/controllers/authController.js", "line": 21, "end_line": 192, "label": "Sign-up, sign-in, refresh" },
+        { "path": "backend/src/controllers/passwordController.js", "line": 15, "end_line": 116, "label": "HMAC OTP password reset" }
+      ]
+    },
+    {
+      "id": "users_friends",
+      "type": "backend",
+      "label": "Users & Friends API",
+      "sublabel": "/api/users · /api/friends · QR",
+      "sources": [
+        { "path": "backend/src/routes/userRoute.js", "line": 11, "end_line": 18, "label": "User & QR routes" },
+        { "path": "backend/src/controllers/userController.js", "line": 39, "end_line": 169, "label": "QR generate & image scan" },
+        { "path": "backend/src/controllers/friendController.js", "line": 8, "end_line": 169, "label": "Friend requests & graph" }
+      ]
+    },
+    {
+      "id": "chat_api",
+      "type": "backend",
+      "label": "Messaging API",
+      "sublabel": "/api/conversations · 1-to-1",
+      "sources": [
+        { "path": "backend/src/routes/conversationRoute.js", "line": 14, "end_line": 24, "label": "Conversation routes" },
+        { "path": "backend/src/controllers/conversationController.js", "line": 219, "end_line": 306, "label": "Text & image messaging" }
+      ]
+    },
+    {
+      "id": "socket_io",
+      "type": "messagebus",
+      "label": "Socket.IO Engine",
+      "sublabel": "Presence · typing · push",
+      "tag": "in-memory online map",
+      "sources": [
+        { "path": "backend/src/socket/index.js", "line": 34, "end_line": 100, "label": "JWT handshake & events" },
+        { "path": "backend/src/socket/io.js", "line": 1, "end_line": 39, "label": "Online map & emitToUser" }
+      ]
+    },
+    {
+      "id": "mongodb",
+      "type": "database",
+      "label": "MongoDB",
+      "sublabel": "Mongoose · 5 collections",
+      "sources": [
+        { "path": "backend/src/libs/db.js", "line": 3, "end_line": 12, "label": "Mongoose connection" },
+        { "path": "backend/src/models/User.js", "line": 3, "end_line": 70, "label": "User schema" },
+        { "path": "backend/src/models/Conversation.js", "line": 13, "end_line": 28, "label": "Conversation schema" }
+      ]
+    },
+    {
+      "id": "uploads_disk",
+      "type": "database",
+      "label": "Local Uploads Disk",
+      "sublabel": "backend/uploads · 5MB max",
+      "sources": [
+        { "path": "backend/src/middlewares/upload.js", "line": 7, "end_line": 43, "label": "Multer disk storage" },
+        { "path": "backend/src/server.js", "line": 32, "end_line": 32, "label": "Static /uploads mount" }
+      ]
+    },
+    {
+      "id": "brevo",
+      "type": "external",
+      "label": "Brevo Email API",
+      "sublabel": "api.brevo.com/v3/smtp/email",
+      "sources": [
+        { "path": "backend/src/libs/sendEmail.js", "line": 1, "end_line": 30, "label": "Brevo REST fetch" },
+        { "path": "backend/src/controllers/passwordController.js", "line": 39, "end_line": 56, "label": "Send reset OTP email" }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Node.js Backend Process (PM2 · 1 instance · :5001)",
+      "wraps": ["express", "auth_mw", "auth_api", "users_friends", "chat_api", "socket_io"]
+    }
+  ],
+  "connections": [
+    { "id": "clients-http", "from": "clients", "to": "express", "label": "HTTP REST & /uploads", "variant": "emphasis" },
+    { "id": "clients-ws", "from": "clients", "to": "socket_io", "label": "Socket.IO (JWT)", "variant": "emphasis" },
+    { "id": "express-auth-api", "from": "express", "to": "auth_api", "label": "/api/auth" },
+    { "id": "express-auth-mw", "from": "express", "to": "auth_mw", "label": "private /api/*", "variant": "security" },
+    { "id": "express-uploads", "from": "express", "to": "uploads_disk", "label": "static /uploads", "variant": "dashed" },
+    { "id": "mw-users-friends", "from": "auth_mw", "to": "users_friends", "label": "/users, /friends" },
+    { "id": "mw-chat", "from": "auth_mw", "to": "chat_api", "label": "/conversations" },
+    { "id": "mw-mongo", "from": "auth_mw", "to": "mongodb", "label": "load User", "variant": "security" },
+    { "id": "auth-mongo", "from": "auth_api", "to": "mongodb", "label": "User, Session" },
+    { "id": "auth-brevo", "from": "auth_api", "to": "brevo", "label": "OTP email", "variant": "dashed" },
+    { "id": "users-mongo", "from": "users_friends", "to": "mongodb", "label": "User, Friendship" },
+    { "id": "chat-mongo", "from": "chat_api", "to": "mongodb", "label": "Conv, Message" },
+    { "id": "chat-uploads", "from": "chat_api", "to": "uploads_disk", "label": "save image" },
+    { "id": "chat-socket", "from": "chat_api", "to": "socket_io", "label": "message:new", "variant": "emphasis" },
+    { "id": "socket-mongo", "from": "socket_io", "to": "mongodb", "label": "friends, lastSeenAt" }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Single-Process Runtime",
+      "items": [
+        "Express 5 and Socket.IO 4 share one HTTP server on port 5001 (PM2 instances: 1)",
+        "Online presence lives in an in-memory Map with a 3s disconnect grace period",
+        "backend/src/socket/chatHandlers.js and callHandlers.js are currently empty placeholders"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Auth & Access Control",
+      "items": [
+        "30m JWT access tokens + 14d refresh tokens stored in MongoDB Session (TTL auto-expire)",
+        "Web clients receive HttpOnly cookies; mobile clients (x-client: mobile) receive JSON tokens",
+        "Password reset uses HMAC-SHA256 6-digit OTPs (10m TTL, max 5 tries) sent via Brevo API"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Data & Media",
+      "items": [
+        "MongoDB collections: User, Session, Friendship, Conversation (pairKey), Message",
+        "Multer writes <=5MB images to backend/uploads; QR scan uploads are deleted after Jimp/jsQR decode",
+        "Ops scripts: backend/scripts/deploy.sh (PM2 reload) and backup.sh (7-day mongodump)"
+      ]
+    }
+  ]
+}
