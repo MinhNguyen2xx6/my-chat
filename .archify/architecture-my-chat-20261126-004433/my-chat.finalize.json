@@ -1,0 +1,472 @@
+{
+  "schemaVersion": 1,
+  "ok": false,
+  "command": "finalize",
+  "status": "skipped",
+  "type": "architecture",
+  "quality": "showcase",
+  "startedAt": "2026-11-25T17:46:18.704Z",
+  "specification": {
+    "path": "/home/minh/Documents/my-chat/.archify/architecture-my-chat-20261126-004433/candidate.json",
+    "sha256": "1f313596f7502da3a03003129b14de2fd5395f7bd601624be725cd0f6b6afe45",
+    "bytes": 8004
+  },
+  "artifact": {
+    "path": "/home/minh/Documents/my-chat/.archify/architecture-my-chat-20261126-004433/my-chat.html",
+    "sha256": "5ed8a9c26a06e1b8d819217a4e13ab27f5e4e44eaeda7a4106dc8008c3738a62",
+    "bytes": 969070
+  },
+  "stages": {
+    "validate": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": null,
+      "execution": "embedded-in-deliver",
+      "command": [
+        "/home/minh/.nvm/versions/node/v20.20.2/bin/node",
+        "/home/minh/.gemini/config/skills/archify/bin/archify.mjs",
+        "deliver",
+        "architecture",
+        "/home/minh/Documents/my-chat/.archify/architecture-my-chat-20261126-004433/candidate.json",
+        "/home/minh/Documents/my-chat/.archify/architecture-my-chat-20261126-004433/my-chat.html",
+        "--quality",
+        "showcase",
+        "--repo-root",
+        "/home/minh/Documents/my-chat",
+        "--json"
+      ],
+      "receipt": {
+        "schemaVersion": 1,
+        "ok": true,
+        "command": "validate",
+        "specification": {
+          "sha256": "1f313596f7502da3a03003129b14de2fd5395f7bd601624be725cd0f6b6afe45",
+          "bytes": 8004
+        },
+        "validation": {
+          "checksPassed": 9,
+          "checkCount": 9,
+          "compositionProfile": "showcase",
+          "compositionStatus": "pass",
+          "errors": 0,
+          "warnings": 0
+        }
+      }
+    },
+    "deliver": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 30946,
+      "command": [
+        "/home/minh/.nvm/versions/node/v20.20.2/bin/node",
+        "/home/minh/.gemini/config/skills/archify/bin/archify.mjs",
+        "deliver",
+        "architecture",
+        "/home/minh/Documents/my-chat/.archify/architecture-my-chat-20261126-004433/candidate.json",
+        "/home/minh/Documents/my-chat/.archify/architecture-my-chat-20261126-004433/my-chat.html",
+        "--quality",
+        "showcase",
+        "--repo-root",
+        "/home/minh/Documents/my-chat",
+        "--json"
+      ],
+      "receipt": {
+        "schemaVersion": 1,
+        "receiptId": "ae33b8fe-6c46-4689-b25a-bb4a83242302",
+        "ok": true,
+        "command": "deliver",
+        "type": "architecture",
+        "input": "/home/minh/Documents/my-chat/.archify/architecture-my-chat-20261126-004433/candidate.json",
+        "output": "/home/minh/Documents/my-chat/.archify/architecture-my-chat-20261126-004433/my-chat.html",
+        "specification": {
+          "sha256": "1f313596f7502da3a03003129b14de2fd5395f7bd601624be725cd0f6b6afe45",
+          "bytes": 8004
+        },
+        "artifact": {
+          "sha256": "5ed8a9c26a06e1b8d819217a4e13ab27f5e4e44eaeda7a4106dc8008c3738a62",
+          "bytes": 969070
+        },
+        "validation": {
+          "checksPassed": 9,
+          "checkCount": 9,
+          "compositionProfile": "showcase",
+          "compositionStatus": "pass",
+          "errors": 0,
+          "warnings": 0
+        },
+        "evidence": {
+          "verified": true,
+          "repository": "https://github.com/MinhNguyen2xx6/my-chat",
+          "revision": "76b00d370df0d85a88945886696b1ad9c315ca83",
+          "references": 23
+        },
+        "update": {
+          "status": "unavailable",
+          "installedVersion": null,
+          "availableVersion": null,
+          "releaseNotes": null,
+          "checkedAt": null,
+          "source": null,
+          "noticeRequired": false,
+          "noticeText": null,
+          "reason": "disabled"
+        }
+      }
+    },
+    "check": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 312,
+      "command": [
+        "/home/minh/.nvm/versions/node/v20.20.2/bin/node",
+        "/home/minh/.gemini/config/skills/archify/bin/archify.mjs",
+        "check",
+        "/home/minh/Documents/my-chat/.archify/architecture-my-chat-20261126-004433/my-chat.html",
+        "--require-provenance"
+      ],
+      "receipt": {
+        "ok": true,
+        "file": "/home/minh/Documents/my-chat/.archify/architecture-my-chat-20261126-004433/my-chat.html",
+        "artifact": {
+          "sha256": "5ed8a9c26a06e1b8d819217a4e13ab27f5e4e44eaeda7a4106dc8008c3738a62",
+          "bytes": 969070
+        },
+        "checks": [
+          {
+            "name": "single_svg",
+            "ok": true,
+            "details": [
+              "found 1 <svg> block(s)"
+            ]
+          },
+          {
+            "name": "finite_svg",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "orthogonal_arrows",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "label_route_clearance",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "relationship_crossings",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "relationship_corridors",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "container_border_runs",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "route_rhythm",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "legend_clearance",
+            "ok": true,
+            "details": []
+          }
+        ],
+        "composition": {
+          "schemaVersion": 1,
+          "profile": "showcase",
+          "status": "pass",
+          "summary": {
+            "errors": 0,
+            "warnings": 0
+          },
+          "metrics": {
+            "properCrossings": 0,
+            "resolvedCrossovers": 3,
+            "ambiguousCorridors": 0,
+            "arrowheadCollisions": 0,
+            "containerBorderRuns": 0,
+            "labelRouteClearanceIssues": 0,
+            "labelCanvasOverflowIssues": 0,
+            "minLabelRouteClearance": 10.5,
+            "desktopReadabilityIssues": 0,
+            "viewportHeightIssues": 0,
+            "minProjectedNodeTextPx": 9,
+            "maxBends": 3,
+            "routesOverSuggestedBends": 2,
+            "maxStretch": 1.134,
+            "routesOverSuggestedStretch": 0,
+            "minSegmentPx": 9.5,
+            "minInteriorSegmentPx": 95,
+            "shortSegmentCount": 1,
+            "shortEndpointSegmentCount": 1,
+            "shortInteriorSegmentCount": 0,
+            "microSegmentCount": 0
+          },
+          "suggestedLimits": {
+            "bendsPerRelationship": 2,
+            "stretch": 1.35,
+            "segmentPx": 16,
+            "microSegmentPx": 8
+          },
+          "routeReview": {
+            "crossings": [
+              {
+                "left": {
+                  "id": "clients-ws",
+                  "from": "clients",
+                  "to": "socket_io",
+                  "label": "Socket.IO (JWT)",
+                  "collectionIndex": 1,
+                  "artifactIndex": 2
+                },
+                "right": {
+                  "id": "express-auth-api",
+                  "from": "express",
+                  "to": "auth_api",
+                  "label": "/api/auth",
+                  "collectionIndex": 2,
+                  "artifactIndex": 3
+                },
+                "point": [
+                  529.5,
+                  236
+                ]
+              },
+              {
+                "left": {
+                  "id": "clients-ws",
+                  "from": "clients",
+                  "to": "socket_io",
+                  "label": "Socket.IO (JWT)",
+                  "collectionIndex": 1,
+                  "artifactIndex": 2
+                },
+                "right": {
+                  "id": "express-uploads",
+                  "from": "express",
+                  "to": "uploads_disk",
+                  "label": "static /uploads",
+                  "collectionIndex": 4,
+                  "artifactIndex": 5
+                },
+                "point": [
+                  529.5,
+                  250
+                ]
+              },
+              {
+                "left": {
+                  "id": "clients-ws",
+                  "from": "clients",
+                  "to": "socket_io",
+                  "label": "Socket.IO (JWT)",
+                  "collectionIndex": 1,
+                  "artifactIndex": 2
+                },
+                "right": {
+                  "id": "chat-uploads",
+                  "from": "chat_api",
+                  "to": "uploads_disk",
+                  "label": "save image",
+                  "collectionIndex": 12,
+                  "artifactIndex": 13
+                },
+                "point": [
+                  529.5,
+                  492
+                ]
+              }
+            ],
+            "detours": [
+              {
+                "relationship": {
+                  "id": "auth-mongo",
+                  "from": "auth_api",
+                  "to": "mongodb",
+                  "label": "User, Session",
+                  "collectionIndex": 8,
+                  "artifactIndex": 9
+                },
+                "bends": 3,
+                "stretch": 1.102
+              },
+              {
+                "relationship": {
+                  "id": "chat-mongo",
+                  "from": "chat_api",
+                  "to": "mongodb",
+                  "label": "Conv, Message",
+                  "collectionIndex": 11,
+                  "artifactIndex": 12
+                },
+                "bends": 3,
+                "stretch": 1.134
+              }
+            ]
+          },
+          "leadingSpace": {
+            "measured": true,
+            "emptyTopPx": 48,
+            "emptyTopRatio": 0.052,
+            "occupiedTop": 48,
+            "viewBoxTop": 0,
+            "canvasHeight": 932,
+            "typicalNodeHeight": 60,
+            "reviewSuggested": false
+          },
+          "desktopReadability": {
+            "budgetBasis": "legacy-930",
+            "readerContract": "declared-wide-v1",
+            "availableDiagramWidth": 930,
+            "actualBudgetPx": 930,
+            "limit": "legacy",
+            "requestedTargetPx": 7.5,
+            "requestedTargetMet": true,
+            "hardFloorPx": 6,
+            "hardFloorMet": true,
+            "minimumOwner": {
+              "kind": "boundary",
+              "id": null
+            },
+            "minimumSourceTextPx": 9,
+            "minimumProjectedTextPx": 9,
+            "semanticTextCount": 36
+          },
+          "issues": []
+        },
+        "provenance": "current",
+        "deliveryReceiptId": "ae33b8fe-6c46-4689-b25a-bb4a83242302"
+      }
+    },
+    "browser-check": {
+      "status": "skipped",
+      "exitCode": 2,
+      "durationMs": 45,
+      "command": [
+        "/home/minh/.nvm/versions/node/v20.20.2/bin/node",
+        "/home/minh/.gemini/config/skills/archify/bin/archify.mjs",
+        "browser-check",
+        "/home/minh/Documents/my-chat/.archify/architecture-my-chat-20261126-004433/my-chat.html",
+        "--json",
+        "--require-provenance"
+      ],
+      "execution": "in-process",
+      "receipt": {
+        "schemaVersion": 1,
+        "ok": false,
+        "command": "browser-check",
+        "evidenceKind": "automated-browser",
+        "status": "skipped",
+        "visualReview": "not-requested",
+        "provenance": "current",
+        "deliveryReceiptId": "ae33b8fe-6c46-4689-b25a-bb4a83242302",
+        "artifact": {
+          "path": "/home/minh/Documents/my-chat/.archify/architecture-my-chat-20261126-004433/my-chat.html",
+          "sha256": "5ed8a9c26a06e1b8d819217a4e13ab27f5e4e44eaeda7a4106dc8008c3738a62",
+          "bytes": 969070
+        },
+        "state": {
+          "detail": "read",
+          "motion": "still"
+        },
+        "chrome": {
+          "status": "unavailable",
+          "executable": null
+        },
+        "diagnostics": [
+          {
+            "code": "viewer/chrome-unavailable",
+            "severity": "warning",
+            "message": "No supported browser found. Install Chrome/Chromium (or Microsoft Edge), or set ARCHIFY_CHROME to its executable path.",
+            "subject": {
+              "artifact": "/home/minh/Documents/my-chat/.archify/architecture-my-chat-20261126-004433/my-chat.html"
+            },
+            "evidence": {
+              "executable": null
+            },
+            "supportedFixes": [
+              "set ARCHIFY_CHROME to a Chrome/Chromium executable (or Microsoft Edge) and rerun browser-check"
+            ]
+          }
+        ],
+        "containment": {
+          "status": "skipped",
+          "policy": "fit-or-reader-declared-readable-vertical-scroll",
+          "viewports": []
+        },
+        "themeStates": {
+          "status": "skipped",
+          "viewports": []
+        },
+        "readability": {
+          "status": "skipped",
+          "minimumProjectedNodeTextPx": 6,
+          "viewports": []
+        },
+        "viewerChrome": {
+          "status": "skipped",
+          "viewports": []
+        },
+        "captures": {
+          "status": "not-requested",
+          "screenshots": [],
+          "contactSheet": null
+        },
+        "sidecars": {
+          "receipt": "my-chat.browser-check.json",
+          "files": []
+        },
+        "error": "No supported browser found. Install Chrome/Chromium (or Microsoft Edge), or set ARCHIFY_CHROME to its executable path."
+      }
+    }
+  },
+  "browserCheck": {
+    "requested": true,
+    "ran": false
+  },
+  "diagnostics": [
+    {
+      "code": "viewer/chrome-unavailable",
+      "severity": "warning",
+      "message": "No supported browser found. Install Chrome/Chromium (or Microsoft Edge), or set ARCHIFY_CHROME to its executable path.",
+      "subject": {
+        "artifact": "/home/minh/Documents/my-chat/.archify/architecture-my-chat-20261126-004433/my-chat.html"
+      },
+      "evidence": {
+        "executable": null
+      },
+      "supportedFixes": [
+        "set ARCHIFY_CHROME to a Chrome/Chromium executable (or Microsoft Edge) and rerun browser-check"
+      ]
+    }
+  ],
+  "evidence": {
+    "receipt": "/home/minh/Documents/my-chat/.archify/architecture-my-chat-20261126-004433/my-chat.finalize.json",
+    "summaryReceipt": "/home/minh/Documents/my-chat/.archify/architecture-my-chat-20261126-004433/my-chat.finalize-summary.json",
+    "browserCheckReceipt": "/home/minh/Documents/my-chat/.archify/architecture-my-chat-20261126-004433/my-chat.browser-check.json"
+  },
+  "visualReview": "not-requested",
+  "failedStage": "browser-check",
+  "finishedAt": "2026-11-25T17:46:50.180Z",
+  "durationMs": 31475,
+  "update": {
+    "status": "unavailable",
+    "installedVersion": null,
+    "availableVersion": null,
+    "releaseNotes": null,
+    "checkedAt": null,
+    "source": null,
+    "noticeRequired": false,
+    "noticeText": null,
+    "reason": "check-failed"
+  }
+}
