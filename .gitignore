@@ -9,6 +9,11 @@ postman/globals/
 *.key
 *.keystore
 *.jks
+
+# Kubernetes secrets
+k8s/*secret*.yaml
+
+
 # ==========================================
 # Node.js (Backend)
 # ==========================================

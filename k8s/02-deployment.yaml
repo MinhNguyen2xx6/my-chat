@@ -1,0 +1,68 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chat-backend
+  namespace: chat-prod
+  labels:
+    app: chat-backend
+spec:
+  # Tạm để 1 khi chưa tích hợp @socket.io/redis-adapter; đổi lên 2 sau khi bật REDIS_URL
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: chat-backend
+  template:
+    metadata:
+      labels:
+        app: chat-backend
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/metrics"
+        prometheus.io/port: "5001"
+    spec:
+      terminationGracePeriodSeconds: 30
+      # Bỏ comment 2 dòng dưới nếu GHCR image đang ở chế độ Private
+      # imagePullSecrets:
+      #   - name: ghcr-secret
+      containers:
+        - name: chat-backend
+          image: ghcr.io/minhnguyen2xx6/my-chat:latest
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 5001
+          envFrom:
+            - secretRef:
+                name: chat-backend-secret
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "256Mi"
+            limits:
+              cpu: "750m"
+              memory: "450Mi"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 5001
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 5001
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep 5"]
