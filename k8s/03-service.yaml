@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: chat-backend-svc
+  namespace: chat-prod
+  annotations:
+    traefik.ingress.kubernetes.io/service.sticky.cookie: "true"
+    traefik.ingress.kubernetes.io/service.sticky.cookie.name: "chat_affinity"
+    traefik.ingress.kubernetes.io/service.sticky.cookie.httponly: "true"
+spec:
+  type: ClusterIP
+  selector:
+    app: chat-backend
+  ports:
+    - name: http
+      port: 80
+      targetPort: 5001
