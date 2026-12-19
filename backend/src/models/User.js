@@ -25,10 +25,25 @@ const userSchema = new mongoose.Schema({
         trim: true
     },
     avatarUrl: {
-        type: String //Link CDN de hien thi avt
+        type: String //Link CDN de hien thi avt (hoac tu dong tinh tu avatarKey)
+    },
+    avatarKey: {
+        type: String //Khoa luu tru trong StorageService (vd avatars/<hex>.jpg)
     },
     avatarId: {
         type: String //Cloudinary public_id de xoa hinh di
+    },
+    fcmTokens: {
+        type: [
+            {
+                _id: false,
+                token: { type: String, required: true },
+                platform: { type: String, enum: ['android', 'ios', 'web'], default: 'android' },
+                updatedAt: { type: Date, default: Date.now },
+            },
+        ],
+        default: [],
+        select: false,
     },
     bio: {
         type: String,

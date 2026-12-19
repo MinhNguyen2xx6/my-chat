@@ -5,6 +5,7 @@ import { Jimp } from 'jimp';
 import jsQR from 'jsqr';
 import User from '../models/User.js';
 import Friendship from '../models/Friendship.js';
+import { getUserAvatarUrl } from '../libs/chatHelpers.js';
 
 const generateUniqueQrCode = async () => {
     for (let i = 0; i < 5; i++) {
@@ -28,10 +29,61 @@ export const authMe = async (req, res) => {
     try {
         const user = req.user; // protectedRoute da gan san
         await ensureUserQrCode(user);
-        return res.status(200).json({ user });
+        const plain = typeof user.toObject === 'function' ? user.toObject() : { ...user };
+        const computedAvatar = getUserAvatarUrl(plain);
+        if (computedAvatar) plain.avatarUrl = computedAvatar;
+        return res.status(200).json({ user: plain });
     } catch (error) {
         console.error("Loi khi goi authMe", error);
         return res.status(500).json({ message: "Loi he thong" });
+    }
+};
+
+// POST /api/users/me/fcm-token  { token, platform?: 'android'|'ios'|'web' }
+export const registerFcmToken = async (req, res) => {
+    try {
+        const token = String(req.body?.token ?? '').trim();
+        const platform = ['android', 'ios', 'web'].includes(req.body?.platform)
+            ? req.body.platform
+            : 'android';
+
+        if (!token || token.length > 512) {
+            return res.status(400).json({ message: 'FCM token không hợp lệ' });
+        }
+
+        // Xóa bản trùng rồi thêm mới vào cuối, giữ tối đa 5 thiết bị gần nhất
+        await User.updateOne({ _id: req.user._id }, { $pull: { fcmTokens: { token } } });
+        await User.updateOne(
+            { _id: req.user._id },
+            {
+                $push: {
+                    fcmTokens: {
+                        $each: [{ token, platform, updatedAt: new Date() }],
+                        $slice: -5,
+                    },
+                },
+            }
+        );
+
+        return res.status(200).json({ message: 'Đã đăng ký FCM token' });
+    } catch (error) {
+        console.error('Loi khi goi registerFcmToken', error);
+        return res.status(500).json({ message: 'Lỗi hệ thống' });
+    }
+};
+
+// DELETE /api/users/me/fcm-token  { token }
+export const unregisterFcmToken = async (req, res) => {
+    try {
+        const token = String(req.body?.token ?? '').trim();
+        if (!token) {
+            return res.status(400).json({ message: 'Thiếu FCM token' });
+        }
+        await User.updateOne({ _id: req.user._id }, { $pull: { fcmTokens: { token } } });
+        return res.status(200).json({ message: 'Đã hủy đăng ký FCM token' });
+    } catch (error) {
+        console.error('Loi khi goi unregisterFcmToken', error);
+        return res.status(500).json({ message: 'Lỗi hệ thống' });
     }
 };
 

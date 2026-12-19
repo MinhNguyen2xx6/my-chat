@@ -1,4 +1,4 @@
-// Giu instance socket.io va danh sach nguoi dang online (trong bo nho)
+// Giữ instance socket.io và danh sách người đang online (trong bộ nhớ — replicas = 1)
 let io = null;
 const online = new Map(); // userId -> Set(socketId)
 
@@ -6,11 +6,37 @@ export const setIO = (instance) => {
     io = instance;
 };
 
-export const emitToUser = (userId, event, payload) => {
-    io?.to(`user:${userId}`).emit(event, payload);
+export const getIO = () => io;
+
+export const resetOnlineState = () => {
+    online.clear();
 };
 
-// Tra ve true neu user vua chuyen tu offline sang online
+export const emitToUser = (userId, event, payload) => {
+    io?.to(`user:${String(userId)}`).emit(event, payload);
+};
+
+export const emitToSocket = (socketId, event, payload) => {
+    if (!socketId) return;
+    io?.to(socketId).emit(event, payload);
+};
+
+export const emitToUserExceptSocket = (userId, excludeSocketId, event, payload) => {
+    const set = online.get(String(userId));
+    if (!set || !io) return;
+    for (const sid of set) {
+        if (sid !== excludeSocketId) {
+            io.to(sid).emit(event, payload);
+        }
+    }
+};
+
+export const getUserSocketIds = (userId) => {
+    const set = online.get(String(userId));
+    return set ? [...set] : [];
+};
+
+// Trả về true nếu user vừa chuyển từ offline sang online
 export const markOnline = (userId, socketId) => {
     const key = String(userId);
     let set = online.get(key);
@@ -23,7 +49,7 @@ export const markOnline = (userId, socketId) => {
     return wasOffline;
 };
 
-// Tra ve true neu user khong con ket noi nao
+// Trả về true nếu user không còn kết nối nào
 export const markOffline = (userId, socketId) => {
     const key = String(userId);
     const set = online.get(key);

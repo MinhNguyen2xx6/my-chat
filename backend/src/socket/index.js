@@ -1,12 +1,12 @@
 import { Server } from 'socket.io';
 import jwt from 'jsonwebtoken';
-import mongoose from 'mongoose';
 import User from '../models/User.js';
 import Friendship from '../models/Friendship.js';
-import Conversation from '../models/Conversation.js';
 import { setIO, emitToUser, markOnline, markOffline, isOnline } from './io.js';
+import { registerChatHandlers } from './chatHandlers.js';
+import { registerCallHandlers, emitPendingCallOnConnect } from './callHandlers.js';
 
-const OFFLINE_GRACE_MS = 3000; // tranh nhap nhay khi app chuyen nen / mat mang chop nhoang
+const OFFLINE_GRACE_MS = 3000; // tránh nhấp nháy khi app chuyển nền / mất mạng chớp nhoáng
 
 const getFriendIds = async (userId) => {
     const docs = await Friendship.find({
@@ -35,7 +35,7 @@ export const initSocket = (httpServer) => {
     const io = new Server(httpServer, { cors: { origin: '*' } });
     setIO(io);
 
-    // Xac thuc bang access token ngay luc ket noi
+    // Xác thực bằng access token ngay lúc kết nối
     io.use((socket, next) => {
         const token = socket.handshake.auth?.token;
         if (!token) return next(new Error('unauthorized'));
@@ -54,38 +54,17 @@ export const initSocket = (httpServer) => {
             broadcastPresence(userId, true, null);
         }
 
-        // Dang nhap: { conversationId, isTyping }
-        socket.on('typing', async (payload) => {
-            try {
-                const { conversationId, isTyping } = payload || {};
-                if (!mongoose.isValidObjectId(conversationId)) return;
+        // Phát lại cuộc gọi đang đổ chuông (trường hợp app vừa được FCM đánh thức)
+        emitPendingCallOnConnect(socket, userId);
 
-                const conv = await Conversation.findOne({
-                    _id: conversationId,
-                    participants: userId,
-                })
-                    .select('participants')
-                    .lean();
-                if (!conv) return;
-
-                const other = conv.participants.find((p) => String(p) !== userId);
-                if (other) {
-                    emitToUser(other, 'typing', {
-                        conversationId,
-                        userId,
-                        isTyping: !!isTyping,
-                    });
-                }
-            } catch (error) {
-                console.error('Loi su kien typing', error);
-            }
-        });
+        registerChatHandlers(socket, userId);
+        registerCallHandlers(socket, userId);
 
         socket.on('disconnect', () => {
             if (!markOffline(userId, socket.id)) return;
 
             setTimeout(async () => {
-                if (isOnline(userId)) return; // da ket noi lai
+                if (isOnline(userId)) return; // đã kết nối lại
                 const lastSeenAt = new Date();
                 try {
                     await User.updateOne({ _id: userId }, { lastSeenAt });
