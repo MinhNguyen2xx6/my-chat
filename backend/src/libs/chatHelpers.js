@@ -200,16 +200,20 @@ export const createMessageAndBroadcast = async (conv, senderId, data, { incremen
         ...data,
     });
 
-    // Update 1 (luôn chạy): tăng unreadCount cho thành viên khác + xóa hiddenAt cho TẤT CẢ (kể cả sender)
-    const update1 = {
-        $unset: { 'membersMeta.$[].hiddenAt': '' },
-    };
-    const update1Opts = {};
+    // Update 1a: xóa hiddenAt cho TẤT CẢ thành viên (tách riêng để tránh ConflictingUpdateOperators với $inc cùng path membersMeta)
+    await Conversation.updateOne(
+        { _id: conv._id, membersMeta: { $exists: true, $type: 'array' } },
+        { $unset: { 'membersMeta.$[].hiddenAt': '' } }
+    );
+
+    // Update 1b: tăng unreadCount cho thành viên khác
     if (incrementUnread) {
-        update1.$inc = { 'membersMeta.$[m].unreadCount': 1 };
-        update1Opts.arrayFilters = [{ 'm.user': { $ne: senderId } }];
+        await Conversation.updateOne(
+            { _id: conv._id, membersMeta: { $exists: true, $type: 'array' } },
+            { $inc: { 'membersMeta.$[m].unreadCount': 1 } },
+            { arrayFilters: [{ 'm.user': { $ne: senderId } }] }
+        );
     }
-    await Conversation.updateOne({ _id: conv._id }, update1, update1Opts);
 
     // Update 2 (có điều kiện thời gian): chống tin cũ ghi đè lastMessage mới hơn
     await Conversation.updateOne(
