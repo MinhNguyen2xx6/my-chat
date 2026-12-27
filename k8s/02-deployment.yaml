@@ -6,13 +6,11 @@ metadata:
   labels:
     app: chat-backend
 spec:
-  # Tạm để 1 khi chưa tích hợp @socket.io/redis-adapter; đổi lên 2 sau khi bật REDIS_URL
+  # Tạm để 1 khi chưa chuyển toàn bộ trạng thái RAM (Socket/Call/BackupQueue) sang Redis
   replicas: 1
+  # Dùng Recreate để tránh lỗi Multi-Attach khi gắn PVC ReadWriteOnce
   strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxUnavailable: 0
-      maxSurge: 1
+    type: Recreate
   selector:
     matchLabels:
       app: chat-backend
@@ -66,3 +64,17 @@ spec:
             preStop:
               exec:
                 command: ["/bin/sh", "-c", "sleep 5"]
+          volumeMounts:
+            # Lưu ý runbook: copy dữ liệu /uploads cũ vào PVC trước khi bật mount lần đầu
+            - name: uploads-storage
+              mountPath: /app/uploads
+            # Thư mục tạm trên disk ephemeral (KHÔNG dùng medium: Memory để không tính vào RAM 450Mi)
+            - name: backup-temp
+              mountPath: /tmp/mychat-backups
+      volumes:
+        - name: uploads-storage
+          persistentVolumeClaim:
+            claimName: chat-backend-uploads-pvc
+        - name: backup-temp
+          emptyDir:
+            sizeLimit: 1Gi

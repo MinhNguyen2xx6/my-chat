@@ -1,5 +1,8 @@
 node_modules
-npm-debug.log
 .env
 .env.*
+.cache
+tests
+uploads
+*.log
 .git

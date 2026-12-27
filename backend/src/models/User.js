@@ -25,10 +25,29 @@ const userSchema = new mongoose.Schema({
         trim: true
     },
     avatarUrl: {
-        type: String //Link CDN de hien thi avt
+        type: String //Link CDN de hien thi avt (hoac tu dong tinh tu avatarKey)
+    },
+    avatarKey: {
+        type: String //Khoa luu tru trong StorageService (vd avatars/<hex>.jpg)
     },
     avatarId: {
         type: String //Cloudinary public_id de xoa hinh di
+    },
+    fcmTokens: {
+        type: [
+            {
+                _id: false,
+                token: { type: String, required: true },
+                platform: { type: String, enum: ['android', 'ios', 'web'], default: 'android' },
+                updatedAt: { type: Date, default: Date.now },
+            },
+        ],
+        default: [],
+        select: false,
+    },
+    blockedUsers: {
+        type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+        default: [],
     },
     bio: {
         type: String,
@@ -36,7 +55,7 @@ const userSchema = new mongoose.Schema({
     },
     phone: {
         type: String,
-        sparse: true, //Cho phep null nhung khong duoc trung lap
+        trim: true,
     },
     qrCode: {
         type: String,
@@ -62,10 +81,32 @@ const userSchema = new mongoose.Schema({
         default: 0,
         select: false,
     },
+    resetOtpLastSentAt: {
+        type: Date,
+        select: false,
+    },
+    resetOtpSendCount: {
+        type: Number,
+        default: 0,
+        select: false,
+    },
+    resetOtpWindowStart: {
+        type: Date,
+        select: false,
+    },
 },
 {
     timestamps: true //Tao createdAt va updatedAt tu dong
 });
+
+userSchema.index(
+    { phone: 1 },
+    {
+        unique: true,
+        name: 'user_phone_partial_unique',
+        partialFilterExpression: { phone: { $type: 'string', $gt: '' } },
+    }
+);
 
 const User = mongoose.model('User', userSchema);
 export default User;

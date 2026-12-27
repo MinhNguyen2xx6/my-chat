@@ -5,6 +5,9 @@ metadata:
   namespace: chat-prod
   annotations:
     traefik.ingress.kubernetes.io/router.entrypoints: web
+    # Lưu ý: Traefik không giới hạn body 1MB mặc định như ingress-nginx.
+    # Nếu chuyển sang ingress-nginx, bật: nginx.ingress.kubernetes.io/proxy-body-size: "100m"
+    # Cloudflare Free Proxy phía trước giới hạn HTTP body ở 100MB (video <= 50MB, backup <= 80MiB).
 spec:
   ingressClassName: traefik
   rules:

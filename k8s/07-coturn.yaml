@@ -1,0 +1,61 @@
+# Triển khai coturn CHỈ dành cho VPS / K8s Node có IP Public (không nằm sau ISP CGNAT).
+# Nếu máy chủ nằm sau CGNAT (như qm-server dùng Cloudflare Tunnel), hãy đặt TURN_PROVIDER=cloudflare
+# trong chat-backend-secret và dùng Cloudflare Calls TURN thay cho manifest này.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coturn
+  namespace: chat-prod
+  labels:
+    app: coturn
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: coturn
+  template:
+    metadata:
+      labels:
+        app: coturn
+    spec:
+      # Bắt buộc hostNetwork vì Kubernetes NodePort không expose được dải cổng UDP relay
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+        - name: coturn
+          image: coturn/coturn:4.6-alpine
+          args:
+            - "-n"
+            - "--log-file=stdout"
+            - "--realm=$(TURN_REALM)"
+            - "--use-auth-secret"
+            - "--static-auth-secret=$(TURN_SECRET)"
+            - "--listening-port=3478"
+            - "--tls-listening-port=5349"
+            - "--external-ip=$(TURN_PUBLIC_IP)"
+            - "--min-port=49152"
+            - "--max-port=49352"
+            - "--no-multicast-peers"
+            - "--no-cli"
+            - "--denied-peer-ip=0.0.0.0-0.255.255.255"
+            - "--denied-peer-ip=10.0.0.0-10.255.255.255"
+            - "--denied-peer-ip=100.64.0.0-100.127.255.255"
+            - "--denied-peer-ip=127.0.0.0-127.255.255.255"
+            - "--denied-peer-ip=169.254.0.0-169.254.255.255"
+            - "--denied-peer-ip=172.16.0.0-172.31.255.255"
+            - "--denied-peer-ip=192.168.0.0-192.168.255.255"
+            - "--denied-peer-ip=::1"
+            - "--denied-peer-ip=fc00::/7"
+            - "--denied-peer-ip=fe80::/10"
+          envFrom:
+            - secretRef:
+                name: coturn-secret
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "64Mi"
+            limits:
+              cpu: "500m"
+              memory: "256Mi"
