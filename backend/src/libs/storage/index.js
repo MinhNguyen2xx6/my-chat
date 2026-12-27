@@ -6,12 +6,19 @@ import {
     signKey,
     verifySignedKey,
 } from './localStorage.js';
+import { R2StorageDriver } from './r2Storage.js';
 
-let activeStorage = new LocalStorageDriver();
+const createDefaultStorage = () => {
+    if ((process.env.STORAGE_DRIVER || '').toLowerCase() === 'r2') {
+        return new R2StorageDriver();
+    }
+    return new LocalStorageDriver();
+};
+
+let activeStorage = createDefaultStorage();
 
 export const getStorage = () => activeStorage;
 
-// Dùng cho test hoặc chuyển driver (ví dụ R2 ở Phase 5) mà không sửa controller
 export const setStorage = (driver) => {
     activeStorage = driver;
 };
@@ -23,6 +30,7 @@ export const resetStorageToLocal = (rootDir) => {
 
 export {
     LocalStorageDriver,
+    R2StorageDriver,
     DEFAULT_UPLOADS_DIR,
     isValidStorageKey,
     computeStableExpiry,

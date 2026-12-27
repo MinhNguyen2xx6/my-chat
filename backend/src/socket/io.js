@@ -63,3 +63,5 @@ export const markOffline = (userId, socketId) => {
 };
 
 export const isOnline = (userId) => online.has(String(userId));
+
+export const getOnlineUserCount = () => online.size;

@@ -7,9 +7,16 @@ import { sendEmail } from '../libs/sendEmail.js';
 const OTP_TTL = 10 * 60 * 1000; // 10 phut
 const MAX_ATTEMPTS = 5;
 
-// HMAC de DB khong luu OTP thuan (dung secret san co trong .env)
-const hashOtp = (otp) =>
-    crypto.createHmac('sha256', process.env.ACCESS_TOKEN_SECRET).update(otp).digest('hex');
+// Tách secret riêng cho OTP (không dùng trực tiếp ACCESS_TOKEN_SECRET)
+const getOtpSecret = () => {
+    if (process.env.OTP_SECRET) return process.env.OTP_SECRET;
+    return crypto
+        .createHmac('sha256', 'mychat-otp-domain-separation-v1')
+        .update(process.env.ACCESS_TOKEN_SECRET || 'dev-otp-fallback')
+        .digest('hex');
+};
+
+const hashOtp = (otp) => crypto.createHmac('sha256', getOtpSecret()).update(otp).digest('hex');
 
 // POST /api/auth/forgot-password  { email }
 export const forgotPassword = async (req, res) => {

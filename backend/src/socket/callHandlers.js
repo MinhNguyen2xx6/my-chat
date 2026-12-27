@@ -9,7 +9,7 @@ import {
     emitToUserExceptSocket,
     isOnline,
 } from './io.js';
-import { formatUserBrief, createMessageAndBroadcast } from '../libs/chatHelpers.js';
+import { formatUserBrief, createMessageAndBroadcast, areUsersBlocked } from '../libs/chatHelpers.js';
 import { getIceServersForUser } from '../libs/iceServers.js';
 import { getUserFcmTokens, sendCallIncomingPush, sendCallEndedPush } from '../libs/push.js';
 
@@ -24,6 +24,8 @@ export const setCallTimeoutsForTest = ({ ringMs, disconnectGraceMs } = {}) => {
 // Trạng thái cuộc gọi đang hoạt động (replicas = 1)
 const activeCalls = new Map(); // callId -> CallSession
 const userActiveCall = new Map(); // userId -> callId
+
+export const getActiveCallCount = () => activeCalls.size;
 
 export const resetCallManager = () => {
     for (const s of activeCalls.values()) {
@@ -182,6 +184,9 @@ export const registerCallHandlers = (socket, userId) => {
             }
             const calleeId = String(calleeObjId);
 
+            if (await areUsersBlocked(userId, calleeId)) {
+                return safeAck(ack, { ok: false, code: 'BLOCKED', message: 'Không thể gọi do người dùng đã bị chặn' });
+            }
             if (!(await areFriends(userId, calleeId))) {
                 return safeAck(ack, { ok: false, code: 'NOT_FRIENDS', message: 'Hai bạn không còn là bạn bè' });
             }

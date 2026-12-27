@@ -8,12 +8,14 @@ import { getStorage } from '../libs/storage/index.js';
 import { resolveSticker } from '../libs/stickerCatalog.js';
 import {
     USER_PUBLIC_FIELDS,
+    areUsersBlocked,
     formatConversationForUser,
     getMemberMeta,
     buildVisibilityDateFilter,
     isMessageVisibleToMember,
     serializeMessage,
     loadSenderMap,
+    loadReplyMap,
     createMessageAndBroadcast,
     purgeDirectClearedMessages,
 } from '../libs/chatHelpers.js';
@@ -75,6 +77,9 @@ export const openConversation = async (req, res) => {
         }
         if (String(me) === String(userId)) {
             return res.status(400).json({ message: 'Không thể nhắn tin cho chính mình' });
+        }
+        if (await areUsersBlocked(me, userId)) {
+            return res.status(403).json({ message: 'Không thể nhắn tin do người dùng đã bị chặn' });
         }
         if (!(await areFriends(me, userId))) {
             return res.status(403).json({ message: 'Chỉ có thể nhắn tin với bạn bè' });
@@ -1011,7 +1016,17 @@ export const listConversations = async (req, res) => {
                 }
                 return true;
             })
-            .map((c) => formatConversationForUser(c, me));
+            .map((c) => formatConversationForUser(c, me))
+            .sort((a, b) => {
+                // Hội thoại đã ghim luôn nổi lên đầu danh sách
+                if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
+                if (a.isPinned && b.isPinned) {
+                    const pa = a.pinnedAt ? new Date(a.pinnedAt).getTime() : 0;
+                    const pb = b.pinnedAt ? new Date(b.pinnedAt).getTime() : 0;
+                    if (pa !== pb) return pb - pa;
+                }
+                return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+            });
 
         return res.status(200).json({ conversations });
     } catch (error) {
@@ -1053,8 +1068,8 @@ export const getMessages = async (req, res) => {
             .lean();
 
         const slice = docs.slice(0, limit);
-        const senderMap = await loadSenderMap(slice);
-        const messages = slice.map((m) => serializeMessage(m, senderMap));
+        const [senderMap, replyMap] = await Promise.all([loadSenderMap(slice), loadReplyMap(slice)]);
+        const messages = slice.map((m) => serializeMessage(m, senderMap, replyMap));
 
         return res.status(200).json({
             messages,
@@ -1178,7 +1193,7 @@ export const downloadMessageFile = async (req, res) => {
     }
 };
 
-// Kiểm tra quyền gửi tin: là thành viên; nếu direct thì vẫn còn là bạn bè
+// Kiểm tra quyền gửi tin: là thành viên; nếu direct thì không bị chặn và vẫn còn là bạn bè
 const getSendableConversation = async (id, me) => {
     if (!mongoose.isValidObjectId(id)) {
         return { status: 400, message: 'id không hợp lệ' };
@@ -1189,11 +1204,35 @@ const getSendableConversation = async (id, me) => {
     }
     if (conv.type !== 'group') {
         const other = conv.participants.find((p) => String(p) !== String(me));
-        if (!other || !(await areFriends(me, other))) {
+        if (!other) {
+            return { status: 404, message: 'Không tìm thấy cuộc trò chuyện' };
+        }
+        if (await areUsersBlocked(me, other)) {
+            return { status: 403, message: 'Không thể gửi tin nhắn do người dùng đã bị chặn' };
+        }
+        if (!(await areFriends(me, other))) {
             return { status: 403, message: 'Hai bạn không còn là bạn bè' };
         }
     }
     return { conv };
+};
+
+const resolveValidReplyTo = async (conv, me, rawReplyTo) => {
+    if (!rawReplyTo) return { replyTo: undefined };
+    if (!mongoose.isValidObjectId(rawReplyTo)) {
+        return { status: 400, message: 'replyTo không hợp lệ' };
+    }
+    const target = await Message.findOne({ _id: rawReplyTo, conversation: conv._id })
+        .select('_id createdAt')
+        .lean();
+    if (!target) {
+        return { status: 404, message: 'Không tìm thấy tin nhắn được trả lời' };
+    }
+    const meta = getMemberMeta(conv, me);
+    if (!isMessageVisibleToMember(target.createdAt, meta)) {
+        return { status: 403, message: 'Không có quyền trả lời tin nhắn này' };
+    }
+    return { replyTo: target._id };
 };
 
 // POST /api/conversations/:id/messages  { type?: 'text'|'sticker'|'location', text?, sticker?, location? }
@@ -1241,6 +1280,10 @@ export const sendText = async (req, res) => {
 
         const r = await getSendableConversation(req.params.id, req.user._id);
         if (r.status) return res.status(r.status).json({ message: r.message });
+
+        const rep = await resolveValidReplyTo(r.conv, req.user._id, req.body?.replyTo);
+        if (rep.status) return res.status(rep.status).json({ message: rep.message });
+        if (rep.replyTo) payloadData.replyTo = rep.replyTo;
 
         const message = await createMessageAndBroadcast(r.conv, req.user._id, payloadData);
         return res.status(201).json({ message });
@@ -1293,6 +1336,12 @@ export const sendImage = async (req, res) => {
             return res.status(400).json({ message: 'Chú thích quá dài (tối đa 2000 ký tự)' });
         }
 
+        const rep = await resolveValidReplyTo(r.conv, req.user._id, req.body?.replyTo);
+        if (rep.status) {
+            unlinkQuiet(req.file.path);
+            return res.status(rep.status).json({ message: rep.message });
+        }
+
         const saved = await getStorage().save({
             tempFilePath: req.file.path,
             category: 'images',
@@ -1303,6 +1352,7 @@ export const sendImage = async (req, res) => {
         const message = await createMessageAndBroadcast(r.conv, req.user._id, {
             type: 'image',
             ...(caption ? { text: caption } : {}),
+            ...(rep.replyTo ? { replyTo: rep.replyTo } : {}),
             attachment: {
                 key: saved.key,
                 fileName: req.fileMeta.fileName,
@@ -1339,6 +1389,12 @@ export const sendFile = async (req, res) => {
             return res.status(400).json({ message: 'Chú thích quá dài (tối đa 2000 ký tự)' });
         }
 
+        const rep = await resolveValidReplyTo(r.conv, req.user._id, req.body?.replyTo);
+        if (rep.status) {
+            unlinkQuiet(req.file.path);
+            return res.status(rep.status).json({ message: rep.message });
+        }
+
         const saved = await getStorage().save({
             tempFilePath: req.file.path,
             category: req.fileMeta.category,
@@ -1365,6 +1421,7 @@ export const sendFile = async (req, res) => {
         const message = await createMessageAndBroadcast(r.conv, req.user._id, {
             type: req.fileMeta.kind,
             ...(caption ? { text: caption } : {}),
+            ...(rep.replyTo ? { replyTo: rep.replyTo } : {}),
             attachment,
         });
 
@@ -1372,6 +1429,326 @@ export const sendFile = async (req, res) => {
     } catch (error) {
         unlinkQuiet(req.file?.path);
         console.error('Loi khi goi sendFile', error);
+        return res.status(500).json({ message: 'Lỗi hệ thống' });
+    }
+};
+
+const EDIT_WINDOW_MS = 15 * 60 * 1000; // 15 phút
+const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// PATCH /api/conversations/:id/preferences  { isPinned?, mutedUntil? }
+export const updateConversationPreferences = async (req, res) => {
+    try {
+        const me = req.user._id;
+        const { id } = req.params;
+        if (!mongoose.isValidObjectId(id)) {
+            return res.status(400).json({ message: 'id không hợp lệ' });
+        }
+
+        const conv = await Conversation.findOne({ _id: id, participants: me });
+        if (!conv) {
+            return res.status(404).json({ message: 'Không tìm thấy cuộc trò chuyện' });
+        }
+
+        const setOps = {};
+        const unsetOps = {};
+
+        if (req.body?.isPinned !== undefined) {
+            const pinned = Boolean(req.body.isPinned);
+            setOps['membersMeta.$.isPinned'] = pinned;
+            if (pinned) setOps['membersMeta.$.pinnedAt'] = new Date();
+            else unsetOps['membersMeta.$.pinnedAt'] = '';
+        }
+
+        if (req.body?.mutedUntil !== undefined) {
+            if (req.body.mutedUntil === null || req.body.mutedUntil === '') {
+                unsetOps['membersMeta.$.mutedUntil'] = '';
+            } else {
+                const d = new Date(req.body.mutedUntil);
+                if (Number.isNaN(d.getTime())) {
+                    return res.status(400).json({ message: 'mutedUntil không hợp lệ' });
+                }
+                setOps['membersMeta.$.mutedUntil'] = d;
+            }
+        }
+
+        const updateOp = {};
+        if (Object.keys(setOps).length > 0) updateOp.$set = setOps;
+        if (Object.keys(unsetOps).length > 0) updateOp.$unset = unsetOps;
+
+        if (Object.keys(updateOp).length > 0) {
+            const hasMeta = (conv.membersMeta || []).some((m) => String(m.user) === String(me));
+            if (hasMeta) {
+                await Conversation.updateOne({ _id: id, 'membersMeta.user': me }, updateOp);
+            } else {
+                await Conversation.updateOne(
+                    { _id: id },
+                    {
+                        $push: {
+                            membersMeta: {
+                                user: me,
+                                joinedAt: conv.createdAt || new Date(),
+                                unreadCount: 0,
+                                isPinned: Boolean(req.body?.isPinned),
+                                ...(req.body?.isPinned ? { pinnedAt: new Date() } : {}),
+                                ...(req.body?.mutedUntil ? { mutedUntil: new Date(req.body.mutedUntil) } : {}),
+                            },
+                        },
+                    }
+                );
+            }
+        }
+
+        const populated = await Conversation.findById(id).populate('participants', USER_PUBLIC_FIELDS);
+        return res.status(200).json({ conversation: formatConversationForUser(populated, me) });
+    } catch (error) {
+        console.error('Loi khi goi updateConversationPreferences', error);
+        return res.status(500).json({ message: 'Lỗi hệ thống' });
+    }
+};
+
+// PATCH /api/conversations/:id/messages/:messageId  { text }
+export const editMessage = async (req, res) => {
+    try {
+        const me = req.user._id;
+        const { id, messageId } = req.params;
+        if (!mongoose.isValidObjectId(id) || !mongoose.isValidObjectId(messageId)) {
+            return res.status(400).json({ message: 'Tham số không hợp lệ' });
+        }
+
+        const text = String(req.body?.text ?? '').trim();
+        if (!text || text.length > 2000) {
+            return res.status(400).json({ message: 'Nội dung tin nhắn phải từ 1 đến 2000 ký tự' });
+        }
+
+        const conv = await Conversation.findOne({ _id: id, participants: me });
+        if (!conv) {
+            return res.status(404).json({ message: 'Không tìm thấy cuộc trò chuyện' });
+        }
+
+        const msg = await Message.findOne({ _id: messageId, conversation: id });
+        if (!msg) {
+            return res.status(404).json({ message: 'Không tìm thấy tin nhắn' });
+        }
+        if (String(msg.sender) !== String(me)) {
+            return res.status(403).json({ message: 'Chỉ người gửi mới có thể chỉnh sửa tin nhắn' });
+        }
+        if (msg.isRecalled) {
+            return res.status(400).json({ message: 'Không thể sửa tin nhắn đã thu hồi' });
+        }
+        if (msg.type !== 'text') {
+            return res.status(400).json({ message: 'Chỉ hỗ trợ chỉnh sửa tin nhắn văn bản' });
+        }
+        if (Date.now() - new Date(msg.createdAt).getTime() > EDIT_WINDOW_MS) {
+            return res.status(400).json({ message: 'Đã quá thời gian cho phép chỉnh sửa (15 phút)' });
+        }
+
+        msg.text = text;
+        msg.isEdited = true;
+        msg.editedAt = new Date();
+        await msg.save();
+
+        // Cập nhật preview lastMessage nếu đây là tin mới nhất
+        if (
+            conv.lastMessage?.createdAt &&
+            new Date(conv.lastMessage.createdAt).getTime() === new Date(msg.createdAt).getTime() &&
+            String(conv.lastMessage.sender) === String(me)
+        ) {
+            await Conversation.updateOne({ _id: id }, { $set: { 'lastMessage.text': text } });
+        }
+
+        const [senderMap, replyMap] = await Promise.all([loadSenderMap([msg]), loadReplyMap([msg])]);
+        const payload = serializeMessage(msg, senderMap, replyMap);
+        conv.participants.forEach((p) =>
+            emitToUser(p, 'message:updated', { conversationId: String(id), message: payload })
+        );
+
+        return res.status(200).json({ message: payload });
+    } catch (error) {
+        console.error('Loi khi goi editMessage', error);
+        return res.status(500).json({ message: 'Lỗi hệ thống' });
+    }
+};
+
+// DELETE /api/conversations/:id/messages/:messageId -> thu hồi tin nhắn cho cả phòng
+export const recallMessage = async (req, res) => {
+    try {
+        const me = req.user._id;
+        const { id, messageId } = req.params;
+        if (!mongoose.isValidObjectId(id) || !mongoose.isValidObjectId(messageId)) {
+            return res.status(400).json({ message: 'Tham số không hợp lệ' });
+        }
+
+        const conv = await Conversation.findOne({ _id: id, participants: me });
+        if (!conv) {
+            return res.status(404).json({ message: 'Không tìm thấy cuộc trò chuyện' });
+        }
+
+        const msg = await Message.findOne({ _id: messageId, conversation: id });
+        if (!msg) {
+            return res.status(404).json({ message: 'Không tìm thấy tin nhắn' });
+        }
+
+        const canRecall =
+            String(msg.sender) === String(me) || (conv.type === 'group' && isAdmin(conv, me));
+        if (!canRecall) {
+            return res.status(403).json({ message: 'Bạn không có quyền thu hồi tin nhắn này' });
+        }
+        if (msg.type === 'system' || msg.type === 'call') {
+            return res.status(400).json({ message: 'Không thể thu hồi thông báo hệ thống hoặc lịch sử cuộc gọi' });
+        }
+
+        if (!msg.isRecalled) {
+            const storage = getStorage();
+            if (msg.attachment?.key) await storage.delete(msg.attachment.key).catch(() => {});
+            if (msg.attachment?.thumbnailKey) await storage.delete(msg.attachment.thumbnailKey).catch(() => {});
+
+            msg.isRecalled = true;
+            msg.recalledAt = new Date();
+            msg.text = undefined;
+            msg.attachment = undefined;
+            msg.imageUrl = undefined;
+            msg.sticker = undefined;
+            msg.location = undefined;
+            await msg.save();
+
+            if (
+                conv.lastMessage?.createdAt &&
+                new Date(conv.lastMessage.createdAt).getTime() === new Date(msg.createdAt).getTime()
+            ) {
+                await Conversation.updateOne(
+                    { _id: id },
+                    {
+                        $set: {
+                            'lastMessage.type': 'recalled',
+                            'lastMessage.text': 'Tin nhắn đã được thu hồi',
+                        },
+                        $unset: { 'lastMessage.fileName': '' },
+                    }
+                );
+            }
+        }
+
+        const payload = serializeMessage(msg);
+        conv.participants.forEach((p) =>
+            emitToUser(p, 'message:recalled', {
+                conversationId: String(id),
+                messageId: String(msg._id),
+                recalledBy: String(me),
+                recalledAt: msg.recalledAt,
+            })
+        );
+
+        return res.status(200).json({ message: payload });
+    } catch (error) {
+        console.error('Loi khi goi recallMessage', error);
+        return res.status(500).json({ message: 'Lỗi hệ thống' });
+    }
+};
+
+// POST /api/conversations/:id/messages/:messageId/reactions  { emoji }
+export const toggleReaction = async (req, res) => {
+    try {
+        const me = req.user._id;
+        const { id, messageId } = req.params;
+        if (!mongoose.isValidObjectId(id) || !mongoose.isValidObjectId(messageId)) {
+            return res.status(400).json({ message: 'Tham số không hợp lệ' });
+        }
+
+        const emoji = String(req.body?.emoji ?? '').trim();
+        if (!emoji || emoji.length > 16) {
+            return res.status(400).json({ message: 'emoji không hợp lệ' });
+        }
+
+        const conv = await Conversation.findOne({ _id: id, participants: me }).lean();
+        if (!conv) {
+            return res.status(404).json({ message: 'Không tìm thấy cuộc trò chuyện' });
+        }
+
+        const msg = await Message.findOne({ _id: messageId, conversation: id });
+        if (!msg) {
+            return res.status(404).json({ message: 'Không tìm thấy tin nhắn' });
+        }
+        if (msg.isRecalled) {
+            return res.status(400).json({ message: 'Không thể thả cảm xúc vào tin nhắn đã thu hồi' });
+        }
+        const meta = getMemberMeta(conv, me);
+        if (!isMessageVisibleToMember(msg.createdAt, meta)) {
+            return res.status(403).json({ message: 'Bạn không có quyền truy cập tin nhắn này' });
+        }
+
+        const existingIdx = (msg.reactions || []).findIndex((r) => String(r.user) === String(me));
+        let action = 'added';
+        if (existingIdx >= 0) {
+            if (msg.reactions[existingIdx].emoji === emoji) {
+                msg.reactions.splice(existingIdx, 1);
+                action = 'removed';
+            } else {
+                msg.reactions[existingIdx].emoji = emoji;
+                action = 'updated';
+            }
+        } else {
+            msg.reactions.push({ user: me, emoji });
+        }
+        await msg.save();
+
+        const reactions = msg.reactions.map((r) => ({ user: String(r.user), emoji: r.emoji }));
+        conv.participants.forEach((p) =>
+            emitToUser(p, 'message:reaction', {
+                conversationId: String(id),
+                messageId: String(msg._id),
+                userId: String(me),
+                emoji,
+                action,
+                reactions,
+            })
+        );
+
+        return res.status(200).json({ messageId: String(msg._id), action, reactions });
+    } catch (error) {
+        console.error('Loi khi goi toggleReaction', error);
+        return res.status(500).json({ message: 'Lỗi hệ thống' });
+    }
+};
+
+// GET /api/conversations/:id/messages/search?q=tu-khoa&limit=20
+export const searchConversationMessages = async (req, res) => {
+    try {
+        const me = req.user._id;
+        const { id } = req.params;
+        if (!mongoose.isValidObjectId(id)) {
+            return res.status(400).json({ message: 'id không hợp lệ' });
+        }
+
+        const q = String(req.query.q ?? '').trim().slice(0, 100);
+        if (!q) {
+            return res.status(200).json({ messages: [] });
+        }
+
+        const conv = await Conversation.findOne({ _id: id, participants: me })
+            .select('_id membersMeta')
+            .lean();
+        if (!conv) {
+            return res.status(404).json({ message: 'Không tìm thấy cuộc trò chuyện' });
+        }
+
+        const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 50);
+        const filter = {
+            conversation: id,
+            isRecalled: { $ne: true },
+            text: { $regex: escapeRegex(q), $options: 'i' },
+        };
+        const meta = getMemberMeta(conv, me);
+        const dateFilter = buildVisibilityDateFilter(meta);
+        if (dateFilter) filter.createdAt = dateFilter;
+
+        const docs = await Message.find(filter).sort({ _id: -1 }).limit(limit).lean();
+        const [senderMap, replyMap] = await Promise.all([loadSenderMap(docs), loadReplyMap(docs)]);
+        return res.status(200).json({
+            messages: docs.map((m) => serializeMessage(m, senderMap, replyMap)),
+        });
+    } catch (error) {
+        console.error('Loi khi goi searchConversationMessages', error);
         return res.status(500).json({ message: 'Lỗi hệ thống' });
     }
 };

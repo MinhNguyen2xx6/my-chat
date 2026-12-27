@@ -4,8 +4,19 @@ import Message from '../models/Message.js';
 import { getStorage, isValidStorageKey } from './storage/index.js';
 import { resolveSticker } from './stickerCatalog.js';
 import { emitToUser, isOnline } from '../socket/io.js';
+import { sendNewMessagePush } from './push.js';
 
 export const USER_PUBLIC_FIELDS = 'displayName username avatarUrl avatarKey lastSeenAt';
+
+export const areUsersBlocked = async (a, b) => {
+    const blocked = await User.exists({
+        $or: [
+            { _id: a, blockedUsers: b },
+            { _id: b, blockedUsers: a },
+        ],
+    });
+    return !!blocked;
+};
 
 export const getUserAvatarUrl = (u) => {
     if (!u) return null;
@@ -73,7 +84,7 @@ export const isMessageVisibleToMember = (msgCreatedAt, meta) => {
     return true;
 };
 
-export const serializeMessage = (doc, senderMap = null) => {
+export const serializeMessage = (doc, senderMap = null, replyMap = null) => {
     const raw = typeof doc.toObject === 'function' ? doc.toObject() : { ...doc };
     const senderId = String(raw.sender);
     const out = {
@@ -81,12 +92,41 @@ export const serializeMessage = (doc, senderMap = null) => {
         conversation: String(raw.conversation),
         sender: senderId, // Luôn giữ chuỗi ObjectId để tương thích MessageBubble & MMKV Mobile
         type: raw.type,
+        isEdited: Boolean(raw.isEdited),
+        ...(raw.editedAt ? { editedAt: raw.editedAt } : {}),
+        isRecalled: Boolean(raw.isRecalled),
+        ...(raw.recalledAt ? { recalledAt: raw.recalledAt } : {}),
+        reactions: (raw.reactions || []).map((r) => ({
+            user: String(r.user),
+            emoji: r.emoji,
+        })),
         createdAt: raw.createdAt,
         updatedAt: raw.updatedAt,
     };
 
     if (senderMap) {
         out.senderInfo = formatUserBrief(senderMap.get(senderId), senderId);
+    }
+
+    if (raw.replyTo) {
+        const replyId = String(raw.replyTo);
+        out.replyTo = replyId;
+        if (replyMap && replyMap.has(replyId)) {
+            const rm = replyMap.get(replyId);
+            out.replyToInfo = {
+                _id: String(rm._id),
+                sender: String(rm.sender),
+                type: rm.type,
+                isRecalled: Boolean(rm.isRecalled),
+                text: rm.isRecalled ? undefined : rm.text,
+                fileName: rm.isRecalled ? undefined : rm.attachment?.fileName,
+            };
+        }
+    }
+
+    // Tin nhắn đã thu hồi không trả lại nội dung gốc hay media
+    if (raw.isRecalled) {
+        return out;
     }
 
     if (raw.text !== undefined) out.text = raw.text;
@@ -143,6 +183,15 @@ export const loadSenderMap = async (messages) => {
     return new Map(users.map((u) => [String(u._id), u]));
 };
 
+export const loadReplyMap = async (messages) => {
+    const ids = [...new Set(messages.map((m) => (m.replyTo ? String(m.replyTo) : null)).filter(Boolean))];
+    if (ids.length === 0) return new Map();
+    const docs = await Message.find({ _id: { $in: ids } })
+        .select('_id sender type text isRecalled attachment.fileName')
+        .lean();
+    return new Map(docs.map((d) => [String(d._id), d]));
+};
+
 export const formatConversationForUser = (conv, meId) => {
     const me = String(meId);
     const meta = getMemberMeta(conv, me);
@@ -167,7 +216,6 @@ export const formatConversationForUser = (conv, meId) => {
     return {
         _id: String(conv._id),
         type: conv.type || 'direct',
-        // Giữ field participant cho direct chat (tương thích ngược Mobile cũ)
         participant: other && typeof other === 'object' && other._id ? formatParticipant(other) : null,
         participants: populatedParticipants
             .filter((p) => typeof p === 'object' && p._id)
@@ -186,13 +234,36 @@ export const formatConversationForUser = (conv, meId) => {
         lastMessage: visibleLastMessage,
         unreadCount: meta?.unreadCount ?? 0,
         lastReadMessageId: meta?.lastReadMessageId ? String(meta.lastReadMessageId) : null,
+        isPinned: Boolean(meta?.isPinned),
+        pinnedAt: meta?.pinnedAt ?? null,
+        mutedUntil: meta?.mutedUntil ?? null,
         joinedAt: meta?.joinedAt ?? conv.createdAt,
         updatedAt: conv.updatedAt,
         createdAt: conv.createdAt,
     };
 };
 
-// Tạo tin nhắn, cập nhật Conversation bằng 2 updateOne tách biệt và broadcast Socket
+const previewForMessage = (msg) => {
+    if (msg.text) return msg.text;
+    switch (msg.type) {
+        case 'image':
+            return 'Đã gửi một hình ảnh';
+        case 'video':
+            return 'Đã gửi một video';
+        case 'audio':
+            return 'Đã gửi tin nhắn thoại';
+        case 'file':
+            return `Đã gửi tệp: ${msg.attachment?.fileName || 'tệp đính kèm'}`;
+        case 'sticker':
+            return 'Đã gửi một sticker';
+        case 'location':
+            return 'Đã chia sẻ vị trí';
+        default:
+            return 'Tin nhắn mới';
+    }
+};
+
+// Tạo tin nhắn, cập nhật Conversation bằng 2 updateOne tách biệt, broadcast Socket & đẩy FCM cho người offline
 export const createMessageAndBroadcast = async (conv, senderId, data, { incrementUnread = true } = {}) => {
     const message = await Message.create({
         conversation: conv._id,
@@ -233,15 +304,43 @@ export const createMessageAndBroadcast = async (conv, senderId, data, { incremen
         }
     );
 
-    const senderMap = await loadSenderMap([message]);
-    const payload = serializeMessage(message, senderMap);
+    const [senderMap, replyMap] = await Promise.all([
+        loadSenderMap([message]),
+        loadReplyMap([message]),
+    ]);
+    const payload = serializeMessage(message, senderMap, replyMap);
 
-    // Đọc danh sách participants mới nhất để phát realtime
-    const fresh = await Conversation.findById(conv._id).select('participants').lean();
+    const fresh = await Conversation.findById(conv._id).select('participants membersMeta').lean();
     const recipients = fresh?.participants || conv.participants || [];
     recipients.forEach((p) =>
         emitToUser(p, 'message:new', { conversationId: String(conv._id), message: payload })
     );
+
+    // Gửi FCM push cho các thành viên đang offline & không tắt thông báo (trừ system/call)
+    if (incrementUnread && !['system', 'call'].includes(message.type)) {
+        const now = Date.now();
+        const senderName = payload.senderInfo?.displayName || 'Tin nhắn mới';
+        const preview = previewForMessage(message);
+        const pushPromises = [];
+        for (const p of recipients) {
+            if (String(p) === String(senderId)) continue;
+            if (isOnline(p)) continue;
+            const meta = getMemberMeta(fresh, p);
+            if (meta?.mutedUntil && new Date(meta.mutedUntil).getTime() > now) continue;
+            pushPromises.push(
+                sendNewMessagePush(p, {
+                    conversationId: String(conv._id),
+                    messageId: String(message._id),
+                    senderName,
+                    type: message.type,
+                    preview,
+                }).catch(() => {})
+            );
+        }
+        if (pushPromises.length > 0) {
+            await Promise.all(pushPromises);
+        }
+    }
 
     return payload;
 };

@@ -1,11 +1,19 @@
 import crypto from 'crypto';
 import fs from 'fs';
+import bcrypt from 'bcrypt';
+import mongoose from 'mongoose';
 import QRCode from 'qrcode';
 import { Jimp } from 'jimp';
 import jsQR from 'jsqr';
 import User from '../models/User.js';
+import Session from '../models/Session.js';
 import Friendship from '../models/Friendship.js';
-import { getUserAvatarUrl } from '../libs/chatHelpers.js';
+import { getStorage } from '../libs/storage/index.js';
+import { getUserAvatarUrl, formatUserBrief } from '../libs/chatHelpers.js';
+
+const unlinkQuiet = (p) => {
+    if (p) fs.unlink(p, () => {});
+};
 
 const generateUniqueQrCode = async () => {
     for (let i = 0; i < 5; i++) {
@@ -16,7 +24,7 @@ const generateUniqueQrCode = async () => {
     return `MYCHAT-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
 };
 
-// Dam bao ca tai khoan cu lan tai khoan moi deu co qrCode co dinh trong DB
+// Đảm bảo cả tài khoản cũ lẫn tài khoản mới đều có qrCode cố định trong DB
 const ensureUserQrCode = async (user) => {
     if (user.qrCode) return user.qrCode;
     const code = await generateUniqueQrCode();
@@ -25,17 +33,228 @@ const ensureUserQrCode = async (user) => {
     return code;
 };
 
+const serializeSelfUser = (user) => {
+    const plain = typeof user.toObject === 'function' ? user.toObject() : { ...user };
+    delete plain.hashedPassword;
+    delete plain.resetOtp;
+    delete plain.resetOtpExpires;
+    delete plain.resetOtpAttempts;
+    delete plain.fcmTokens;
+    const computedAvatar = getUserAvatarUrl(plain);
+    if (computedAvatar) plain.avatarUrl = computedAvatar;
+    return plain;
+};
+
+// GET /api/users/me
 export const authMe = async (req, res) => {
     try {
-        const user = req.user; // protectedRoute da gan san
+        const user = req.user;
         await ensureUserQrCode(user);
-        const plain = typeof user.toObject === 'function' ? user.toObject() : { ...user };
-        const computedAvatar = getUserAvatarUrl(plain);
-        if (computedAvatar) plain.avatarUrl = computedAvatar;
-        return res.status(200).json({ user: plain });
+        return res.status(200).json({ user: serializeSelfUser(user) });
     } catch (error) {
-        console.error("Loi khi goi authMe", error);
-        return res.status(500).json({ message: "Loi he thong" });
+        console.error('Loi khi goi authMe', error);
+        return res.status(500).json({ message: 'Loi he thong' });
+    }
+};
+
+// PATCH /api/users/me  { displayName?, bio?, phone? }
+export const updateProfile = async (req, res) => {
+    try {
+        const updates = {};
+        const unset = {};
+
+        if (req.body?.displayName !== undefined) {
+            const displayName = String(req.body.displayName).trim();
+            if (!displayName || displayName.length > 80) {
+                return res.status(400).json({ message: 'Tên hiển thị phải từ 1 đến 80 ký tự' });
+            }
+            updates.displayName = displayName;
+        }
+
+        if (req.body?.bio !== undefined) {
+            const bio = String(req.body.bio).trim();
+            if (bio.length > 500) {
+                return res.status(400).json({ message: 'Tiểu sử tối đa 500 ký tự' });
+            }
+            updates.bio = bio;
+        }
+
+        if (req.body?.phone !== undefined) {
+            const phone = String(req.body.phone ?? '').trim();
+            if (!phone) {
+                unset.phone = '';
+            } else {
+                if (!/^\+?[0-9]{8,15}$/.test(phone)) {
+                    return res.status(400).json({ message: 'Số điện thoại không hợp lệ' });
+                }
+                const dup = await User.exists({ phone, _id: { $ne: req.user._id } });
+                if (dup) {
+                    return res.status(409).json({ message: 'Số điện thoại đã được sử dụng' });
+                }
+                updates.phone = phone;
+            }
+        }
+
+        if (Object.keys(updates).length === 0 && Object.keys(unset).length === 0) {
+            return res.status(200).json({ user: serializeSelfUser(req.user) });
+        }
+
+        const updateOp = {};
+        if (Object.keys(updates).length > 0) updateOp.$set = updates;
+        if (Object.keys(unset).length > 0) updateOp.$unset = unset;
+
+        const updated = await User.findByIdAndUpdate(req.user._id, updateOp, {
+            returnDocument: 'after',
+        }).select('-hashedPassword');
+
+        return res.status(200).json({ user: serializeSelfUser(updated) });
+    } catch (error) {
+        if (error.code === 11000) {
+            return res.status(409).json({ message: 'Thông tin bị trùng lặp' });
+        }
+        console.error('Loi khi goi updateProfile', error);
+        return res.status(500).json({ message: 'Lỗi hệ thống' });
+    }
+};
+
+// POST /api/users/me/avatar  (multipart field "image")
+export const updateAvatar = async (req, res) => {
+    try {
+        if (!req.file || !req.fileMeta) {
+            return res.status(400).json({ message: 'Chưa chọn ảnh đại diện' });
+        }
+
+        const storage = getStorage();
+        const saved = await storage.save({
+            tempFilePath: req.file.path,
+            category: 'avatars',
+            ext: req.fileMeta.ext,
+            mimeType: req.fileMeta.mimeType,
+        });
+
+        const oldKey = req.user.avatarKey;
+        const updated = await User.findByIdAndUpdate(
+            req.user._id,
+            {
+                $set: { avatarKey: saved.key },
+                $unset: { avatarUrl: '' },
+            },
+            { returnDocument: 'after' }
+        ).select('-hashedPassword');
+
+        if (oldKey) await storage.delete(oldKey).catch(() => {});
+
+        return res.status(200).json({ user: serializeSelfUser(updated) });
+    } catch (error) {
+        unlinkQuiet(req.file?.path);
+        console.error('Loi khi goi updateAvatar', error);
+        return res.status(500).json({ message: 'Lỗi hệ thống' });
+    }
+};
+
+// PATCH /api/users/me/password  { currentPassword, newPassword }
+export const changePassword = async (req, res) => {
+    try {
+        const { currentPassword, newPassword } = req.body || {};
+        if (!currentPassword || !newPassword) {
+            return res.status(400).json({ message: 'Vui lòng nhập mật khẩu hiện tại và mật khẩu mới' });
+        }
+        if (String(newPassword).length < 6) {
+            return res.status(400).json({ message: 'Mật khẩu mới phải có ít nhất 6 ký tự' });
+        }
+        if (currentPassword === newPassword) {
+            return res.status(400).json({ message: 'Mật khẩu mới phải khác mật khẩu hiện tại' });
+        }
+
+        const user = await User.findById(req.user._id);
+        if (!user) {
+            return res.status(404).json({ message: 'Không tìm thấy tài khoản' });
+        }
+
+        const ok = await bcrypt.compare(String(currentPassword), user.hashedPassword);
+        if (!ok) {
+            return res.status(400).json({ message: 'Mật khẩu hiện tại không chính xác' });
+        }
+
+        user.hashedPassword = await bcrypt.hash(String(newPassword), 10);
+        await user.save();
+
+        // Thu hồi toàn bộ session để bảo vệ tài khoản trên mọi thiết bị
+        await Session.deleteMany({ userId: user._id });
+
+        return res.status(200).json({ message: 'Đổi mật khẩu thành công, vui lòng đăng nhập lại' });
+    } catch (error) {
+        console.error('Loi khi goi changePassword', error);
+        return res.status(500).json({ message: 'Lỗi hệ thống' });
+    }
+};
+
+// GET /api/users/me/blocked
+export const listBlockedUsers = async (req, res) => {
+    try {
+        const user = await User.findById(req.user._id)
+            .select('blockedUsers')
+            .populate('blockedUsers', 'displayName username avatarUrl avatarKey')
+            .lean();
+        const blocked = (user?.blockedUsers || []).filter(Boolean).map((u) => formatUserBrief(u));
+        return res.status(200).json({ blockedUsers: blocked });
+    } catch (error) {
+        console.error('Loi khi goi listBlockedUsers', error);
+        return res.status(500).json({ message: 'Lỗi hệ thống' });
+    }
+};
+
+// POST /api/users/me/blocked/:userId
+export const blockUser = async (req, res) => {
+    try {
+        const me = req.user._id;
+        const { userId } = req.params;
+        if (!mongoose.isValidObjectId(userId)) {
+            return res.status(400).json({ message: 'userId không hợp lệ' });
+        }
+        if (String(me) === String(userId)) {
+            return res.status(400).json({ message: 'Không thể tự chặn chính mình' });
+        }
+        const exists = await User.exists({ _id: userId });
+        if (!exists) {
+            return res.status(404).json({ message: 'Không tìm thấy người dùng' });
+        }
+
+        await User.updateOne(
+            { _id: me },
+            { $addToSet: { blockedUsers: new mongoose.Types.ObjectId(userId) } }
+        );
+        // Xóa quan hệ bạn bè / lời mời đang có giữa 2 người
+        await Friendship.deleteMany({
+            $or: [
+                { requester: me, recipient: userId },
+                { requester: userId, recipient: me },
+            ],
+        });
+
+        return res.status(200).json({ message: 'Đã chặn người dùng' });
+    } catch (error) {
+        console.error('Loi khi goi blockUser', error);
+        return res.status(500).json({ message: 'Lỗi hệ thống' });
+    }
+};
+
+// DELETE /api/users/me/blocked/:userId
+export const unblockUser = async (req, res) => {
+    try {
+        const me = req.user._id;
+        const { userId } = req.params;
+        if (!mongoose.isValidObjectId(userId)) {
+            return res.status(400).json({ message: 'userId không hợp lệ' });
+        }
+        await User.updateOne(
+            { _id: me },
+            { $pull: { blockedUsers: new mongoose.Types.ObjectId(userId) } }
+        );
+        return res.status(200).json({ message: 'Đã bỏ chặn người dùng' });
+    } catch (error) {
+        console.error('Loi khi goi unblockUser', error);
+        return res.status(500).json({ message: 'Lỗi hệ thống' });
     }
 };
 
@@ -51,7 +270,6 @@ export const registerFcmToken = async (req, res) => {
             return res.status(400).json({ message: 'FCM token không hợp lệ' });
         }
 
-        // Xóa bản trùng rồi thêm mới vào cuối, giữ tối đa 5 thiết bị gần nhất
         await User.updateOne({ _id: req.user._id }, { $pull: { fcmTokens: { token } } });
         await User.updateOne(
             { _id: req.user._id },
@@ -87,7 +305,7 @@ export const unregisterFcmToken = async (req, res) => {
     }
 };
 
-// GET /api/users/me/qr  -> tra ve ma QR (chuoi + anh PNG base64) cho ca tai khoan cu lan moi
+// GET /api/users/me/qr
 export const getMyQrCode = async (req, res) => {
     try {
         const qrCode = await ensureUserQrCode(req.user);
@@ -106,14 +324,12 @@ export const getMyQrCode = async (req, res) => {
     }
 };
 
-// Ham dung chung tim nguoi dung theo chuoi QR
 const lookupUserByQrCode = async (me, rawInput) => {
     let raw = String(rawInput ?? '').trim();
     if (!raw) {
         return { status: 400, message: 'Vui lòng nhập hoặc quét mã QR' };
     }
 
-    // Ho tro dinh dang link mychat://qr/MYCHAT-XXXX hoac chuoi thuan MYCHAT-XXXX
     raw = raw.replace(/^mychat:\/\/qr\//i, '').trim();
     const upperCode = raw.toUpperCase();
     const lowerUsername = raw.replace(/^@/, '').toLowerCase();
@@ -121,7 +337,7 @@ const lookupUserByQrCode = async (me, rawInput) => {
     const target = await User.findOne({
         $or: [{ qrCode: upperCode }, { username: lowerUsername }],
     })
-        .select('displayName username avatarUrl qrCode')
+        .select('displayName username avatarUrl avatarKey qrCode')
         .lean();
 
     if (!target) {
@@ -148,14 +364,18 @@ const lookupUserByQrCode = async (me, rawInput) => {
     return {
         status: 200,
         user: {
-            ...target,
+            _id: target._id,
+            displayName: target.displayName,
+            username: target.username,
+            avatarUrl: getUserAvatarUrl(target),
+            qrCode: target.qrCode,
             relation,
             friendshipId: f ? f._id : undefined,
         },
     };
 };
 
-// GET /api/users/by-qr?code=MYCHAT-XXXXXXXX  -> tim nguoi dung bang ma QR
+// GET /api/users/by-qr?code=MYCHAT-XXXXXXXX
 export const findUserByQr = async (req, res) => {
     try {
         const r = await lookupUserByQrCode(req.user._id, req.query.code);
@@ -169,21 +389,16 @@ export const findUserByQr = async (req, res) => {
     }
 };
 
-// POST /api/users/scan-qr-image  (multipart, field "image") -> giai ma QR tu anh tai len
+// POST /api/users/scan-qr-image
 export const scanQrFromImage = async (req, res) => {
-    const removeFile = () => {
-        if (req.file) fs.unlink(req.file.path, () => {});
-    };
-
     try {
         if (!req.file) {
             return res.status(400).json({ message: 'Chưa chọn ảnh mã QR' });
         }
 
         const image = await Jimp.read(req.file.path);
-        removeFile();
+        unlinkQuiet(req.file.path);
 
-        // Thu giai ma truc tiep, neu anh qua lon thu resize de jsQR doc nhanh va chuan hon
         let decoded = jsQR(
             new Uint8ClampedArray(image.bitmap.data),
             image.bitmap.width,
@@ -212,7 +427,7 @@ export const scanQrFromImage = async (req, res) => {
 
         return res.status(200).json({ qrCode: decoded.data, user: r.user });
     } catch (error) {
-        removeFile();
+        unlinkQuiet(req.file?.path);
         console.error('Loi khi goi scanQrFromImage', error);
         return res
             .status(500)
@@ -223,7 +438,6 @@ export const scanQrFromImage = async (req, res) => {
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // GET /api/users/search?q=ten
-// Tim theo ten hien thi (displayName) hoac username, tra kem trang thai quan he voi minh
 export const searchUsers = async (req, res) => {
     try {
         const me = req.user._id;
@@ -233,15 +447,17 @@ export const searchUsers = async (req, res) => {
             return res.status(200).json({ users: [] });
         }
 
+        const myBlocked = (req.user.blockedUsers || []).map((id) => new mongoose.Types.ObjectId(id));
         const regex = escapeRegex(q);
         const users = await User.find({
-            _id: { $ne: me },
+            _id: { $ne: me, $nin: myBlocked },
+            blockedUsers: { $ne: me },
             $or: [
                 { displayName: { $regex: regex, $options: 'i' } },
                 { username: { $regex: regex, $options: 'i' } },
             ],
         })
-            .select('displayName username avatarUrl qrCode')
+            .select('displayName username avatarUrl avatarKey qrCode')
             .limit(20)
             .lean();
 
@@ -262,7 +478,15 @@ export const searchUsers = async (req, res) => {
                 if (f.status === 'accepted') relation = 'friend';
                 else relation = String(f.requester) === String(me) ? 'sent' : 'received';
             }
-            return { ...u, relation, friendshipId: f ? f._id : undefined };
+            return {
+                _id: u._id,
+                displayName: u.displayName,
+                username: u.username,
+                avatarUrl: getUserAvatarUrl(u),
+                qrCode: u.qrCode,
+                relation,
+                friendshipId: f ? f._id : undefined,
+            };
         });
 
         return res.status(200).json({ users: result });

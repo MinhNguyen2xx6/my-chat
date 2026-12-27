@@ -20,6 +20,9 @@ const memberMetaSchema = new mongoose.Schema(
         unreadCount: { type: Number, default: 0, min: 0 },
         lastReadMessageId: { type: mongoose.Schema.Types.ObjectId, ref: 'Message' },
         lastReadAt: { type: Date },
+        isPinned: { type: Boolean, default: false },
+        pinnedAt: { type: Date },
+        mutedUntil: { type: Date },
     },
     { _id: false }
 );

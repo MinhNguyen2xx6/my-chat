@@ -45,6 +45,10 @@ const userSchema = new mongoose.Schema({
         default: [],
         select: false,
     },
+    blockedUsers: {
+        type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+        default: [],
+    },
     bio: {
         type: String,
         maxLength: 500, // Gioi han do dai bio la 500 ky tu

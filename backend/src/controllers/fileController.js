@@ -55,6 +55,22 @@ export const serveSignedFile = async (req, res) => {
         }
 
         const storage = getStorage();
+        const effectiveDisposition = category === 'files' ? 'attachment' : disposition;
+
+        // Hỗ trợ R2StorageDriver: redirect tới Presigned URL ngắn hạn (không dùng public domain)
+        if (storage.isRemote && typeof storage.getPresignedUrl === 'function') {
+            if (!(await storage.exists(key))) {
+                return res.status(404).json({ message: 'Không tìm thấy tệp' });
+            }
+            const presigned = await storage.getPresignedUrl(key, {
+                expiresInSec: 900,
+                disposition: effectiveDisposition,
+                filename,
+            });
+            res.setHeader('Cache-Control', 'private, no-store');
+            return res.redirect(302, presigned);
+        }
+
         let st;
         try {
             st = await storage.stat(key);
@@ -64,7 +80,6 @@ export const serveSignedFile = async (req, res) => {
 
         const ext = path.extname(filename).toLowerCase();
         const contentType = MIME_BY_EXT[ext] || 'application/octet-stream';
-        const effectiveDisposition = category === 'files' ? 'attachment' : disposition;
 
         res.setHeader('X-Content-Type-Options', 'nosniff');
         res.setHeader('Content-Type', contentType);

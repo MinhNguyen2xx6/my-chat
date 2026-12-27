@@ -127,3 +127,17 @@ export const sendCallEndedPush = (targetUserId, { callId, reason }) =>
         },
         { ttlMs: 30000 }
     );
+
+export const sendNewMessagePush = (recipientId, { conversationId, messageId, senderName, type, preview }) =>
+    sendPushToUser(
+        recipientId,
+        {
+            event: 'message_new',
+            conversationId,
+            messageId,
+            senderName: senderName || 'Tin nhắn mới',
+            type: type || 'text',
+            preview: String(preview || '').slice(0, 120),
+        },
+        { ttlMs: 3600 * 1000 }
+    );

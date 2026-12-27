@@ -81,6 +81,21 @@ const messageSchema = new mongoose.Schema(
         location: { type: locationSchema },
         callInfo: { type: callInfoSchema },
         systemAction: { type: systemActionSchema },
+        replyTo: { type: mongoose.Schema.Types.ObjectId, ref: 'Message' },
+        isEdited: { type: Boolean, default: false },
+        editedAt: { type: Date },
+        isRecalled: { type: Boolean, default: false },
+        recalledAt: { type: Date },
+        reactions: {
+            type: [
+                {
+                    _id: false,
+                    user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+                    emoji: { type: String, required: true, maxlength: 16 },
+                },
+            ],
+            default: [],
+        },
     },
     { timestamps: true }
 );
