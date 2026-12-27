@@ -10,6 +10,7 @@ import {
     isOnline,
 } from './io.js';
 import { formatUserBrief, createMessageAndBroadcast, areUsersBlocked } from '../libs/chatHelpers.js';
+import { consumeSocketToken } from './rateLimiter.js';
 import { getIceServersForUser } from '../libs/iceServers.js';
 import { getUserFcmTokens, sendCallIncomingPush, sendCallEndedPush } from '../libs/push.js';
 
@@ -158,6 +159,13 @@ export const registerCallHandlers = (socket, userId) => {
     // 1. Khởi tạo cuộc gọi 1-1: { conversationId, mediaType: 'audio' | 'video' }
     socket.on('call:initiate', async (payload, ack) => {
         try {
+            if (!consumeSocketToken(socket.id, 'call:initiate', { capacity: 5, refillPerSec: 1 / 12 })) {
+                return safeAck(ack, {
+                    ok: false,
+                    code: 'RATE_LIMITED',
+                    message: 'Bạn gọi quá nhanh, vui lòng thử lại sau ít giây',
+                });
+            }
             const { conversationId, mediaType } = payload || {};
             if (!mongoose.isValidObjectId(conversationId)) {
                 return safeAck(ack, { ok: false, code: 'INVALID_CONVERSATION', message: 'conversationId không hợp lệ' });

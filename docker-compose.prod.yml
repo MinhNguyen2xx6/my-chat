@@ -1,0 +1,26 @@
+services:
+  backend-api-prod:
+    image: ghcr.io/minhnguyen2xx6/my-chat:latest
+    container_name: backend-api-prod
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - UPLOADS_DIR=/app/uploads
+      - BACKUP_TEMP_DIR=/tmp/mychat-backups
+    # Chỉ bind localhost để tránh lộ trực tiếp ra mạng LAN; cloudflared trỏ http://127.0.0.1:3000
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./uploads:/app/uploads
+      - /tmp/mychat-backups:/tmp/mychat-backups
+    read_only: false
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 450M
+          cpus: "1.0"

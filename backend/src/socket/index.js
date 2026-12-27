@@ -1,10 +1,12 @@
 import { Server } from 'socket.io';
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
+import Session from '../models/Session.js';
 import Friendship from '../models/Friendship.js';
 import { setIO, emitToUser, markOnline, markOffline, isOnline } from './io.js';
 import { registerChatHandlers } from './chatHandlers.js';
 import { registerCallHandlers, emitPendingCallOnConnect } from './callHandlers.js';
+import { clearSocketBuckets } from './rateLimiter.js';
 
 const OFFLINE_GRACE_MS = 3000; // tránh nhấp nháy khi app chuyển nền / mất mạng chớp nhoáng
 
@@ -35,13 +37,26 @@ export const initSocket = (httpServer) => {
     const io = new Server(httpServer, { cors: { origin: '*' } });
     setIO(io);
 
-    // Xác thực bằng access token ngay lúc kết nối
+    // Xác thực bằng access token ngay lúc kết nối (kèm kiểm tra session sid chưa bị thu hồi)
     io.use((socket, next) => {
         const token = socket.handshake.auth?.token;
         if (!token) return next(new Error('unauthorized'));
-        jwt.verify(token, process.env.ACCESS_TOKEN_SECRET, (err, decoded) => {
+        jwt.verify(token, process.env.ACCESS_TOKEN_SECRET, async (err, decoded) => {
             if (err) return next(new Error('unauthorized'));
+            if (decoded.sid) {
+                try {
+                    const active = await Session.exists({
+                        _id: decoded.sid,
+                        userId: decoded.userId,
+                        expiresAt: { $gt: new Date() },
+                    });
+                    if (!active) return next(new Error('unauthorized'));
+                } catch {
+                    return next(new Error('unauthorized'));
+                }
+            }
             socket.userId = String(decoded.userId);
+            socket.sessionId = decoded.sid ? String(decoded.sid) : null;
             next();
         });
     });
@@ -49,6 +64,9 @@ export const initSocket = (httpServer) => {
     io.on('connection', (socket) => {
         const userId = socket.userId;
         socket.join(`user:${userId}`);
+        if (socket.sessionId) {
+            socket.join(`session:${socket.sessionId}`);
+        }
 
         if (markOnline(userId, socket.id)) {
             broadcastPresence(userId, true, null);
@@ -61,6 +79,7 @@ export const initSocket = (httpServer) => {
         registerCallHandlers(socket, userId);
 
         socket.on('disconnect', () => {
+            clearSocketBuckets(socket.id);
             if (!markOffline(userId, socket.id)) return;
 
             setTimeout(async () => {

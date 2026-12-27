@@ -10,6 +10,7 @@ import Session from '../models/Session.js';
 import Friendship from '../models/Friendship.js';
 import { getStorage } from '../libs/storage/index.js';
 import { getUserAvatarUrl, formatUserBrief } from '../libs/chatHelpers.js';
+import { disconnectUserSockets } from '../socket/io.js';
 
 const unlinkQuiet = (p) => {
     if (p) fs.unlink(p, () => {});
@@ -24,13 +25,20 @@ const generateUniqueQrCode = async () => {
     return `MYCHAT-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
 };
 
-// Đảm bảo cả tài khoản cũ lẫn tài khoản mới đều có qrCode cố định trong DB
+// Đảm bảo cả tài khoản cũ lẫn tài khoản mới đều có qrCode cố định trong DB (có retry nếu trùng 11000)
 const ensureUserQrCode = async (user) => {
     if (user.qrCode) return user.qrCode;
-    const code = await generateUniqueQrCode();
-    await User.updateOne({ _id: user._id }, { $set: { qrCode: code } });
-    user.qrCode = code;
-    return code;
+    for (let attempt = 0; attempt < 5; attempt++) {
+        const code = await generateUniqueQrCode();
+        try {
+            await User.updateOne({ _id: user._id }, { $set: { qrCode: code } });
+            user.qrCode = code;
+            return code;
+        } catch (err) {
+            if (err?.code !== 11000 || attempt === 4) throw err;
+        }
+    }
+    return user.qrCode;
 };
 
 const serializeSelfUser = (user) => {
@@ -179,8 +187,9 @@ export const changePassword = async (req, res) => {
         user.hashedPassword = await bcrypt.hash(String(newPassword), 10);
         await user.save();
 
-        // Thu hồi toàn bộ session để bảo vệ tài khoản trên mọi thiết bị
+        // Thu hồi toàn bộ session & ngắt kết nối socket tức thời trên mọi thiết bị
         await Session.deleteMany({ userId: user._id });
+        disconnectUserSockets(user._id);
 
         return res.status(200).json({ message: 'Đổi mật khẩu thành công, vui lòng đăng nhập lại' });
     } catch (error) {
@@ -270,6 +279,11 @@ export const registerFcmToken = async (req, res) => {
             return res.status(400).json({ message: 'FCM token không hợp lệ' });
         }
 
+        // Gỡ FCM token khỏi mọi tài khoản khác trên cùng thiết bị (tránh gửi nhầm push khi đổi nick)
+        await User.updateMany(
+            { _id: { $ne: req.user._id }, 'fcmTokens.token': token },
+            { $pull: { fcmTokens: { token } } }
+        );
         await User.updateOne({ _id: req.user._id }, { $pull: { fcmTokens: { token } } });
         await User.updateOne(
             { _id: req.user._id },
@@ -297,6 +311,11 @@ export const unregisterFcmToken = async (req, res) => {
         if (!token) {
             return res.status(400).json({ message: 'Thiếu FCM token' });
         }
+        // Gỡ FCM token khỏi mọi tài khoản khác trên cùng thiết bị (tránh gửi nhầm push khi đổi nick)
+        await User.updateMany(
+            { _id: { $ne: req.user._id }, 'fcmTokens.token': token },
+            { $pull: { fcmTokens: { token } } }
+        );
         await User.updateOne({ _id: req.user._id }, { $pull: { fcmTokens: { token } } });
         return res.status(200).json({ message: 'Đã hủy đăng ký FCM token' });
     } catch (error) {
@@ -389,11 +408,63 @@ export const findUserByQr = async (req, res) => {
     }
 };
 
+// Đọc kích thước (width, height) từ header ảnh PNG/JPEG/GIF/WebP trước khi decode (chống Decompression Bomb OOM)
+const MAX_QR_PIXELS = 25_000_000; // 25 megapixels
+const MAX_QR_DIM = 8000;
+
+const probeImageDimensions = (filePath) => {
+    const fd = fs.openSync(filePath, 'r');
+    try {
+        const buf = Buffer.alloc(65536);
+        const bytesRead = fs.readSync(fd, buf, 0, buf.length, 0);
+        const slice = buf.subarray(0, bytesRead);
+        // PNG: signature 89 50 4E 47 0D 0A 1A 0A, IHDR width/height at offsets 16..24
+        if (slice.length >= 24 && slice[0] === 0x89 && slice[1] === 0x50 && slice[2] === 0x4e && slice[3] === 0x47) {
+            return { width: slice.readUInt32BE(16), height: slice.readUInt32BE(20) };
+        }
+        // GIF: GIF87a / GIF89a, width/height at 6..10 LE
+        if (slice.length >= 10 && slice[0] === 0x47 && slice[1] === 0x49 && slice[2] === 0x46) {
+            return { width: slice.readUInt16LE(6), height: slice.readUInt16LE(8) };
+        }
+        // JPEG: scan SOF0..SOF3 markers
+        if (slice.length >= 4 && slice[0] === 0xff && slice[1] === 0xd8) {
+            let offset = 2;
+            while (offset + 8 < slice.length) {
+                if (slice[offset] !== 0xff) break;
+                const marker = slice[offset + 1];
+                const len = slice.readUInt16BE(offset + 2);
+                if (marker >= 0xc0 && marker <= 0xc3) {
+                    return {
+                        height: slice.readUInt16BE(offset + 5),
+                        width: slice.readUInt16BE(offset + 7),
+                    };
+                }
+                if (len < 2) break;
+                offset += 2 + len;
+            }
+        }
+        return null;
+    } finally {
+        fs.closeSync(fd);
+    }
+};
+
 // POST /api/users/scan-qr-image
 export const scanQrFromImage = async (req, res) => {
     try {
         if (!req.file) {
             return res.status(400).json({ message: 'Chưa chọn ảnh mã QR' });
+        }
+
+        const dims = probeImageDimensions(req.file.path);
+        if (
+            dims &&
+            (dims.width > MAX_QR_DIM ||
+                dims.height > MAX_QR_DIM ||
+                dims.width * dims.height > MAX_QR_PIXELS)
+        ) {
+            unlinkQuiet(req.file.path);
+            return res.status(400).json({ message: 'Kích thước ảnh quá lớn (tối đa 8000x8000 / 25MP)' });
         }
 
         const image = await Jimp.read(req.file.path);

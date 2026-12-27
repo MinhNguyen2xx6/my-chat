@@ -36,6 +36,8 @@ const callLogSchema = new mongoose.Schema(
     { timestamps: true }
 );
 
+callLogSchema.index({ caller: 1, _id: -1 });
+callLogSchema.index({ callee: 1, _id: -1 });
 callLogSchema.index({ caller: 1, startedAt: -1 });
 callLogSchema.index({ callee: 1, startedAt: -1 });
 

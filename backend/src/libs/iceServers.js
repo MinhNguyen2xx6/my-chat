@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 
 const DEFAULT_STUN_URLS = ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'];
-const TURN_CREDENTIAL_TTL_SEC = 12 * 3600; // 12 giờ
+const TURN_CREDENTIAL_TTL_SEC = Math.max(parseInt(process.env.TURN_CREDENTIAL_TTL_SEC, 10) || 3600, 300); // Mặc định 1 giờ
 
 const parseList = (raw, fallback = []) => {
     if (!raw || typeof raw !== 'string') return fallback;

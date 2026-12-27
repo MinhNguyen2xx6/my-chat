@@ -325,23 +325,48 @@ describe('Phase Hoàn thiện: Profile/Avatar/Block, Friends+, Edit/Recall/React
         expect(refRes.body.refreshToken).toBeTruthy();
         expect(refRes.body.refreshToken).not.toBe(rt1);
 
-        // Dùng lại rt1 cũ -> 401!
+        // Dùng lại rt1 cũ TRONG Grace Window (45s) -> trả lại cùng cặp token mới (chống 401 khi rớt mạng)
+        const graceRes = await request(srv.app)
+            .post('/api/auth/refresh')
+            .set('x-client', 'mobile')
+            .send({ refreshToken: rt1 });
+        expect(graceRes.status).toBe(200);
+        expect(graceRes.body.refreshToken).toBe(refRes.body.refreshToken);
+        expect(graceRes.body.accessToken).toBe(refRes.body.accessToken);
+
+        // Hết Grace Window -> dùng lại rt1 cũ phải bị từ chối 401 VÀ tự thu hồi chuỗi phiên (Reuse Detection)!
+        await Session.updateOne(
+            { userId: alice.user._id },
+            { $set: { graceUntil: new Date(Date.now() - 1000) } }
+        );
         const reuseRes = await request(srv.app)
             .post('/api/auth/refresh')
             .set('x-client', 'mobile')
             .send({ refreshToken: rt1 });
         expect(reuseRes.status).toBe(401);
 
-        // Liệt kê & thu hồi session từ xa
-        const sessList = await request(srv.app)
+        const revokedCheck = await request(srv.app)
             .get('/api/auth/sessions')
             .set('Authorization', `Bearer ${refRes.body.accessToken}`);
+        expect(revokedCheck.status).toBe(401);
+
+        // Đăng nhập lại để kiểm tra liệt kê & thu hồi session từ xa
+        const login2 = await request(srv.app)
+            .post('/api/auth/signin')
+            .set('x-client', 'mobile')
+            .set('x-device-name', 'Pixel 8 Pro')
+            .send({ username: alice.user.username, password: 'password123' });
+        expect(login2.status).toBe(200);
+
+        const sessList = await request(srv.app)
+            .get('/api/auth/sessions')
+            .set('Authorization', `Bearer ${login2.body.accessToken}`);
         expect(sessList.status).toBe(200);
         expect(sessList.body.sessions).toHaveLength(1);
 
         const rev = await request(srv.app)
             .delete(`/api/auth/sessions/${sessList.body.sessions[0]._id}`)
-            .set('Authorization', `Bearer ${refRes.body.accessToken}`);
+            .set('Authorization', `Bearer ${login2.body.accessToken}`);
         expect(rev.status).toBe(200);
 
         // /metrics Prometheus & /api/docs OpenAPI 3.1

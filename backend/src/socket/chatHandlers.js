@@ -2,11 +2,15 @@ import mongoose from 'mongoose';
 import Conversation from '../models/Conversation.js';
 import User from '../models/User.js';
 import { emitToUser } from './io.js';
+import { consumeSocketToken } from './rateLimiter.js';
 
 export const registerChatHandlers = (socket, userId) => {
-    // Đang nhập: { conversationId, isTyping } — hỗ trợ cả 1-1 lẫn nhóm
+    // Đang nhập: { conversationId, isTyping } — hỗ trợ cả 1-1 lẫn nhóm (có rate limit chống flood)
     socket.on('typing', async (payload) => {
         try {
+            if (!consumeSocketToken(socket.id, 'typing', { capacity: 15, refillPerSec: 2 })) {
+                return;
+            }
             const { conversationId, isTyping } = payload || {};
             if (!mongoose.isValidObjectId(conversationId)) return;
 

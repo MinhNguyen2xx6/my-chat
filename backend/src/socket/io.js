@@ -65,3 +65,14 @@ export const markOffline = (userId, socketId) => {
 export const isOnline = (userId) => online.has(String(userId));
 
 export const getOnlineUserCount = () => online.size;
+
+// Ngắt kết nối Socket.IO tức thời khi thu hồi phiên hoặc đổi mật khẩu
+export const disconnectSessionSockets = (sessionId) => {
+    if (!sessionId || !io) return;
+    io.in(`session:${String(sessionId)}`).disconnectSockets(true);
+};
+
+export const disconnectUserSockets = (userId) => {
+    if (!userId || !io) return;
+    io.in(`user:${String(userId)}`).disconnectSockets(true);
+};

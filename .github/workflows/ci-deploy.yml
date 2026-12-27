@@ -1,0 +1,68 @@
+name: CI & Deploy Production
+
+on:
+  pull_request:
+    branches: [staging, main]
+    paths:
+      - 'backend/**'
+      - '.github/workflows/**'
+  push:
+    branches: [staging, main]
+    paths:
+      - 'backend/**'
+      - '.github/workflows/**'
+
+jobs:
+  test:
+    name: Automated Backend Tests (Vitest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm test
+
+  build-image:
+    name: Build & Push Docker Image (SHA + latest)
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/my-chat:latest
+            ghcr.io/${{ github.repository_owner }}/my-chat:${{ github.sha }}
+
+  deploy-prod:
+    name: Deploy to On-Premise Server
+    needs: build-image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: self-hosted
+    steps:
+      - name: Pull & restart production container
+        run: |
+          cd ~/backend-prod
+          docker compose pull
+          docker compose up -d
+          docker image prune -f
+          sleep 3
+          curl -fsS http://127.0.0.1:3000/health

@@ -263,26 +263,47 @@ const previewForMessage = (msg) => {
     }
 };
 
-// Tạo tin nhắn, cập nhật Conversation bằng 2 updateOne tách biệt, broadcast Socket & đẩy FCM cho người offline
+// Tạo tin nhắn (hỗ trợ idempotency key clientMessageId chống tin trùng khi retry),
+// cập nhật Conversation bằng 2 updateOne tách biệt, broadcast Socket & đẩy FCM cho người offline
 export const createMessageAndBroadcast = async (conv, senderId, data, { incrementUnread = true } = {}) => {
-    const message = await Message.create({
-        conversation: conv._id,
-        sender: senderId,
-        ...data,
-    });
+    let message;
+    try {
+        message = await Message.create({
+            conversation: conv._id,
+            sender: senderId,
+            ...data,
+        });
+    } catch (error) {
+        if (error?.code === 11000 && data?.clientMessageId) {
+            const existing = await Message.findOne({
+                conversation: conv._id,
+                sender: senderId,
+                clientMessageId: data.clientMessageId,
+            }).lean();
+            if (existing) {
+                const [senderMap, replyMap] = await Promise.all([
+                    loadSenderMap([existing]),
+                    loadReplyMap([existing]),
+                ]);
+                return serializeMessage(existing, senderMap, replyMap);
+            }
+        }
+        throw error;
+    }
 
-    // Update 1 (luôn chạy): tăng unreadCount cho thành viên khác + xóa hiddenAt cho TẤT CẢ (kể cả sender)
+    // Update 1 (luôn chạy, timestamps: false để không đảo thứ tự hội thoại):
+    // tăng unreadCount cho thành viên khác + xóa hiddenAt cho TẤT CẢ (kể cả sender)
     const update1 = {
         $unset: { 'membersMeta.$[].hiddenAt': '' },
     };
-    const update1Opts = {};
+    const update1Opts = { timestamps: false };
     if (incrementUnread) {
         update1.$inc = { 'membersMeta.$[m].unreadCount': 1 };
         update1Opts.arrayFilters = [{ 'm.user': { $ne: senderId } }];
     }
     await Conversation.updateOne({ _id: conv._id }, update1, update1Opts);
 
-    // Update 2 (có điều kiện thời gian): chống tin cũ ghi đè lastMessage mới hơn
+    // Update 2 (có điều kiện thời gian): chống tin cũ ghi đè lastMessage mới hơn & cập nhật lastMessageAt
     await Conversation.updateOne(
         {
             _id: conv._id,
@@ -293,6 +314,7 @@ export const createMessageAndBroadcast = async (conv, senderId, data, { incremen
         },
         {
             $set: {
+                lastMessageAt: message.createdAt,
                 lastMessage: {
                     sender: senderId,
                     type: message.type,

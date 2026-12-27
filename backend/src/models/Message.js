@@ -81,6 +81,7 @@ const messageSchema = new mongoose.Schema(
         location: { type: locationSchema },
         callInfo: { type: callInfoSchema },
         systemAction: { type: systemActionSchema },
+        clientMessageId: { type: String, maxlength: 100, trim: true },
         replyTo: { type: mongoose.Schema.Types.ObjectId, ref: 'Message' },
         isEdited: { type: Boolean, default: false },
         editedAt: { type: Date },
@@ -107,6 +108,15 @@ messageSchema.index({ conversation: 1, type: 1, _id: -1 });
 // Phục vụ POST /api/files/sign tra cứu O(log N) không quét cả collection
 messageSchema.index({ 'attachment.key': 1 }, { sparse: true });
 messageSchema.index({ 'attachment.thumbnailKey': 1 }, { sparse: true });
+// Idempotency key chống tạo tin trùng khi client retry sau timeout mạng
+messageSchema.index(
+    { conversation: 1, sender: 1, clientMessageId: 1 },
+    {
+        unique: true,
+        name: 'msg_client_idempotency_unique',
+        partialFilterExpression: { clientMessageId: { $type: 'string' } },
+    }
+);
 
 const Message = mongoose.model('Message', messageSchema);
 export default Message;

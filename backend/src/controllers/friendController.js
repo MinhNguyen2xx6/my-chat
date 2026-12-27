@@ -27,8 +27,10 @@ export const sendRequest = async (req, res) => {
             return res.status(403).json({ message: 'Không thể gửi lời mời kết bạn do đang bị chặn' });
         }
 
+        const pairKey = [String(me), String(userId)].sort().join('_');
         const existing = await Friendship.findOne({
             $or: [
+                { pairKey },
                 { requester: me, recipient: userId },
                 { requester: userId, recipient: me },
             ],
@@ -42,11 +44,12 @@ export const sendRequest = async (req, res) => {
                 return res.status(409).json({ message: 'Bạn đã gửi lời mời cho người này' });
             }
             existing.status = 'accepted';
+            if (!existing.pairKey) existing.pairKey = pairKey;
             await existing.save();
             return res.status(200).json({ message: 'Hai bạn đã trở thành bạn bè', status: 'friend' });
         }
 
-        const doc = await Friendship.create({ requester: me, recipient: userId });
+        const doc = await Friendship.create({ requester: me, recipient: userId, pairKey });
         return res.status(201).json({
             message: 'Đã gửi lời mời kết bạn',
             status: 'sent',

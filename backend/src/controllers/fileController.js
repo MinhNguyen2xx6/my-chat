@@ -87,6 +87,7 @@ export const serveSignedFile = async (req, res) => {
         res.setHeader('Cache-Control', 'private, max-age=43200');
         if (effectiveDisposition === 'attachment') {
             res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+            res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
         }
 
         const range = req.headers.range;

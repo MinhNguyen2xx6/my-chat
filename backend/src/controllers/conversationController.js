@@ -872,7 +872,8 @@ export const clearMessages = async (req, res) => {
                         'membersMeta.$.clearedAt': now,
                         'membersMeta.$.unreadCount': 0,
                     },
-                }
+                },
+                { timestamps: false }
             );
         } else {
             await Conversation.updateOne(
@@ -886,7 +887,8 @@ export const clearMessages = async (req, res) => {
                             unreadCount: 0,
                         },
                     },
-                }
+                },
+                { timestamps: false }
             );
         }
 
@@ -947,7 +949,8 @@ export const markAsRead = async (req, res) => {
                             ? { 'membersMeta.$.lastReadMessageId': lastReadMessageId }
                             : {}),
                     },
-                }
+                },
+                { timestamps: false }
             );
         } else {
             await Conversation.updateOne(
@@ -962,7 +965,8 @@ export const markAsRead = async (req, res) => {
                             ...(lastReadMessageId ? { lastReadMessageId } : {}),
                         },
                     },
-                }
+                },
+                { timestamps: false }
             );
         }
 
@@ -1001,7 +1005,7 @@ export const listConversations = async (req, res) => {
         }
 
         const convs = await Conversation.find(query)
-            .sort({ updatedAt: -1 })
+            .sort({ lastMessageAt: -1, createdAt: -1 })
             .limit(100)
             .populate('participants', USER_PUBLIC_FIELDS);
 
@@ -1025,7 +1029,10 @@ export const listConversations = async (req, res) => {
                     const pb = b.pinnedAt ? new Date(b.pinnedAt).getTime() : 0;
                     if (pa !== pb) return pb - pa;
                 }
-                return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+                // Sắp xếp theo thời điểm tin nhắn mới nhất (tránh đảo vị trí khi chỉ đọc/pin/mute)
+                const ta = new Date(a.lastMessage?.createdAt || a.createdAt || 0).getTime();
+                const tb = new Date(b.lastMessage?.createdAt || b.createdAt || 0).getTime();
+                return tb - ta;
             });
 
         return res.status(200).json({ conversations });
@@ -1035,7 +1042,8 @@ export const listConversations = async (req, res) => {
     }
 };
 
-// GET /api/conversations/:id/messages?before=<messageId>&limit=30
+// GET /api/conversations/:id/messages?before=<messageId>&after=<messageId>&limit=30
+// Hỗ trợ phân trang lùi (before) và Delta Sync đồng bộ bù sau reconnect (after)
 export const getMessages = async (req, res) => {
     try {
         const me = req.user._id;
@@ -1051,10 +1059,15 @@ export const getMessages = async (req, res) => {
             return res.status(404).json({ message: 'Không tìm thấy cuộc trò chuyện' });
         }
 
-        const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 30, 1), 50);
+        const { before, after } = req.query;
+        const isDeltaSync = Boolean(after && mongoose.isValidObjectId(after));
+        const maxLimit = isDeltaSync ? 100 : 50;
+        const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 30, 1), maxLimit);
         const filter = { conversation: id };
-        const { before } = req.query;
-        if (before && mongoose.isValidObjectId(before)) {
+
+        if (isDeltaSync) {
+            filter._id = { $gt: new mongoose.Types.ObjectId(after) };
+        } else if (before && mongoose.isValidObjectId(before)) {
             filter._id = { $lt: new mongoose.Types.ObjectId(before) };
         }
 
@@ -1063,7 +1076,7 @@ export const getMessages = async (req, res) => {
         if (dateFilter) filter.createdAt = dateFilter;
 
         const docs = await Message.find(filter)
-            .sort({ _id: -1 })
+            .sort({ _id: isDeltaSync ? 1 : -1 })
             .limit(limit + 1)
             .lean();
 
@@ -1285,6 +1298,11 @@ export const sendText = async (req, res) => {
         if (rep.status) return res.status(rep.status).json({ message: rep.message });
         if (rep.replyTo) payloadData.replyTo = rep.replyTo;
 
+        const rawIdem = req.body?.clientMessageId || req.headers['idempotency-key'];
+        if (typeof rawIdem === 'string' && rawIdem.trim()) {
+            payloadData.clientMessageId = rawIdem.trim().slice(0, 100);
+        }
+
         const message = await createMessageAndBroadcast(r.conv, req.user._id, payloadData);
         return res.status(201).json({ message });
     } catch (error) {
@@ -1349,10 +1367,15 @@ export const sendImage = async (req, res) => {
             mimeType: req.fileMeta.mimeType,
         });
 
+        const rawIdem = req.body?.clientMessageId || req.headers['idempotency-key'];
+        const clientMessageId =
+            typeof rawIdem === 'string' && rawIdem.trim() ? rawIdem.trim().slice(0, 100) : undefined;
+
         const message = await createMessageAndBroadcast(r.conv, req.user._id, {
             type: 'image',
             ...(caption ? { text: caption } : {}),
             ...(rep.replyTo ? { replyTo: rep.replyTo } : {}),
+            ...(clientMessageId ? { clientMessageId } : {}),
             attachment: {
                 key: saved.key,
                 fileName: req.fileMeta.fileName,
@@ -1418,10 +1441,15 @@ export const sendFile = async (req, res) => {
         if (height !== undefined) attachment.height = height;
         if (waveform !== undefined) attachment.waveform = waveform;
 
+        const rawIdem = req.body?.clientMessageId || req.headers['idempotency-key'];
+        const clientMessageId =
+            typeof rawIdem === 'string' && rawIdem.trim() ? rawIdem.trim().slice(0, 100) : undefined;
+
         const message = await createMessageAndBroadcast(r.conv, req.user._id, {
             type: req.fileMeta.kind,
             ...(caption ? { text: caption } : {}),
             ...(rep.replyTo ? { replyTo: rep.replyTo } : {}),
+            ...(clientMessageId ? { clientMessageId } : {}),
             attachment,
         });
 
@@ -1479,7 +1507,9 @@ export const updateConversationPreferences = async (req, res) => {
         if (Object.keys(updateOp).length > 0) {
             const hasMeta = (conv.membersMeta || []).some((m) => String(m.user) === String(me));
             if (hasMeta) {
-                await Conversation.updateOne({ _id: id, 'membersMeta.user': me }, updateOp);
+                await Conversation.updateOne({ _id: id, 'membersMeta.user': me }, updateOp, {
+                    timestamps: false,
+                });
             } else {
                 await Conversation.updateOne(
                     { _id: id },
@@ -1494,7 +1524,8 @@ export const updateConversationPreferences = async (req, res) => {
                                 ...(req.body?.mutedUntil ? { mutedUntil: new Date(req.body.mutedUntil) } : {}),
                             },
                         },
-                    }
+                    },
+                    { timestamps: false }
                 );
             }
         }
@@ -1548,13 +1579,17 @@ export const editMessage = async (req, res) => {
         msg.editedAt = new Date();
         await msg.save();
 
-        // Cập nhật preview lastMessage nếu đây là tin mới nhất
+        // Cập nhật preview lastMessage nếu đây là tin mới nhất (không làm đảo updatedAt)
         if (
             conv.lastMessage?.createdAt &&
             new Date(conv.lastMessage.createdAt).getTime() === new Date(msg.createdAt).getTime() &&
             String(conv.lastMessage.sender) === String(me)
         ) {
-            await Conversation.updateOne({ _id: id }, { $set: { 'lastMessage.text': text } });
+            await Conversation.updateOne(
+                { _id: id },
+                { $set: { 'lastMessage.text': text } },
+                { timestamps: false }
+            );
         }
 
         const [senderMap, replyMap] = await Promise.all([loadSenderMap([msg]), loadReplyMap([msg])]);

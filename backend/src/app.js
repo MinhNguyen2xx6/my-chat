@@ -47,6 +47,24 @@ export const createApp = () => {
         message: { message: 'Quá nhiều yêu cầu xác thực, vui lòng thử lại sau 1 phút' },
     });
 
+    const otpLimiter = rateLimit({
+        windowMs: 15 * 60 * 1000,
+        max: 5,
+        standardHeaders: true,
+        legacyHeaders: false,
+        skip: skipRateLimit,
+        message: { message: 'Quá nhiều yêu cầu OTP từ IP này, vui lòng thử lại sau 15 phút' },
+    });
+
+    const iceLimiter = rateLimit({
+        windowMs: 10 * 60 * 1000,
+        max: 30,
+        standardHeaders: true,
+        legacyHeaders: false,
+        skip: skipRateLimit,
+        message: { message: 'Quá nhiều yêu cầu lấy ICE server, vui lòng thử lại sau' },
+    });
+
     const apiLimiter = rateLimit({
         windowMs: 60 * 1000,
         max: 300,
@@ -56,11 +74,31 @@ export const createApp = () => {
         message: { message: 'Quá nhiều yêu cầu, vui lòng thử lại sau giây lát' },
     });
 
-    // Public system routes
+    // Public health check & protected Prometheus metrics
     app.get('/health', (req, res) => res.status(200).json({ ok: true }));
     app.get('/metrics', (req, res) => {
+        const requiredToken = process.env.METRICS_TOKEN;
+        if (requiredToken) {
+            const auth = req.headers.authorization || '';
+            const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+            const headerTok = String(req.headers['x-metrics-token'] || '').trim();
+            if (bearer !== requiredToken && headerTok !== requiredToken) {
+                return res.status(403).json({ message: 'Forbidden' });
+            }
+        } else if (process.env.NODE_ENV === 'production') {
+            const ip = String(req.ip || req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
+            const isInternal =
+                ip === '127.0.0.1' ||
+                ip === '::1' ||
+                ip.startsWith('10.') ||
+                ip.startsWith('192.168.') ||
+                /^172\.(1[6-9]|2\d|3[01])\./.test(ip);
+            if (!isInternal) {
+                return res.status(403).json({ message: 'Metrics chỉ mở trong mạng nội bộ' });
+            }
+        }
         res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
-        res.status(200).send(renderPrometheusMetrics());
+        return res.status(200).send(renderPrometheusMetrics());
     });
 
     // OpenAPI / Swagger UI (bật ở Staging/Development hoặc khi ENABLE_API_DOCS=true)
@@ -73,6 +111,8 @@ export const createApp = () => {
     }
 
     app.use('/api', apiLimiter);
+    app.use('/api/auth/forgot-password', otpLimiter);
+    app.use('/api/auth/reset-password', otpLimiter);
     app.use('/api/auth', authLimiter, authRoute);
     app.get('/api/stickers', (req, res) => res.status(200).json({ packs: listStickerPacks() }));
 
@@ -82,30 +122,34 @@ export const createApp = () => {
     // Backup route: /google-drive/callback public (state ký HMAC); còn lại yêu cầu JWT
     app.use('/api/backups', backupRoute);
 
-    // Fallback read-only CHỈ cho ảnh phẳng legacy /uploads/<32-hex>.<ext> trước khi chạy migrate-media-keys.js
-    app.get('/uploads/:filename', (req, res) => {
-        const { filename } = req.params;
-        if (!/^[a-f0-9]{32}\.(jpg|jpeg|png|webp|gif)$/i.test(filename)) {
-            return res.status(404).json({ message: 'Không tìm thấy tệp' });
-        }
-        const rootDir = getStorage().getRootDir();
-        const filePath = path.resolve(rootDir, filename);
-        if (!filePath.startsWith(`${rootDir}${path.sep}`)) {
-            return res.status(403).end();
-        }
-        res.setHeader('X-Content-Type-Options', 'nosniff');
-        return res.sendFile(filePath, (err) => {
-            if (err && !res.headersSent) {
-                res.status(404).json({ message: 'Không tìm thấy tệp' });
+    // Route /uploads/:filename cũ đã TẮT mặc định để chặn truy cập không xác thực;
+    // chỉ mở tạm thời khi đặt ALLOW_LEGACY_UPLOADS=true trong giai đoạn migrate ảnh cũ.
+    if (process.env.ALLOW_LEGACY_UPLOADS === 'true') {
+        app.get('/uploads/:filename', (req, res) => {
+            const { filename } = req.params;
+            if (!/^[a-f0-9]{32}\.(jpg|jpeg|png|webp|gif)$/i.test(filename)) {
+                return res.status(404).json({ message: 'Không tìm thấy tệp' });
             }
+            const rootDir = getStorage().getRootDir();
+            const filePath = path.resolve(rootDir, filename);
+            if (!filePath.startsWith(`${rootDir}${path.sep}`)) {
+                return res.status(403).end();
+            }
+            res.setHeader('X-Content-Type-Options', 'nosniff');
+            return res.sendFile(filePath, (err) => {
+                if (err && !res.headersSent) {
+                    res.status(404).json({ message: 'Không tìm thấy tệp' });
+                }
+            });
         });
-    });
+    }
 
     // Private routes
     app.use(protectedRoute);
     app.use('/api/users', userRoute);
     app.use('/api/friends', friendRoute);
     app.use('/api/conversations', conversationRoute);
+    app.use('/api/calls/ice-servers', iceLimiter);
     app.use('/api/calls', callRoute);
 
     return app;

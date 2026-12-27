@@ -53,10 +53,13 @@ const conversationSchema = new mongoose.Schema(
         group: { type: groupSchema },
         membersMeta: { type: [memberMetaSchema], default: [] },
         lastMessage: { type: lastMessageSchema },
+        // Chỉ cập nhật khi có tin nhắn mới (tránh đảo thứ tự hội thoại khi read/pin/mute/clear)
+        lastMessageAt: { type: Date, default: null },
     },
     { timestamps: true }
 );
 
+conversationSchema.index({ participants: 1, lastMessageAt: -1, createdAt: -1 });
 conversationSchema.index({ participants: 1, updatedAt: -1 });
 conversationSchema.index(
     { pairKey: 1 },

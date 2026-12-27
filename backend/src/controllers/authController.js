@@ -4,9 +4,33 @@ import crypto from 'crypto';
 import mongoose from 'mongoose';
 import User from '../models/User.js';
 import Session from '../models/Session.js';
+import { disconnectSessionSockets } from '../socket/io.js';
 
 const ACCESS_TOKEN_TTL = '30m';
 const REFRESH_TOKEN_TTL = 14 * 24 * 60 * 60 * 1000; // 14 ngày
+const REFRESH_GRACE_MS = Math.max(parseInt(process.env.REFRESH_GRACE_MS, 10) || 15_000, 0); // 15 giây
+
+const isOriginAllowedForCookie = (req) => {
+    if (isMobileClient(req) || req.body?.refreshToken) return true;
+    if (process.env.NODE_ENV !== 'production' || !process.env.CLIENT_URL) return true;
+    const origin = req.headers.origin;
+    if (!origin) return true;
+    const allowed = process.env.CLIENT_URL.split(',').map((s) => s.trim()).filter(Boolean);
+    return allowed.includes(origin);
+};
+
+// Bộ đệm ngắn hạn trong RAM cho grace window (không ghi plaintext vào MongoDB)
+const refreshGraceCache = new Map(); // oldTokenHash -> { sessionId, accessToken, refreshToken, expiresAt }
+
+const pruneGraceCache = (nowMs = Date.now()) => {
+    for (const [k, v] of refreshGraceCache.entries()) {
+        if (v.expiresAt <= nowMs) refreshGraceCache.delete(k);
+    }
+};
+
+export const clearRefreshGraceCacheForTest = () => {
+    refreshGraceCache.clear();
+};
 
 const isMobileClient = (req) => req.headers['x-client'] === 'mobile';
 const getRefreshTokenFromReq = (req) => req.cookies?.refreshToken || req.body?.refreshToken;
@@ -91,21 +115,24 @@ export const signIn = async (req, res) => {
             return res.status(401).json({ message: 'username hoac password khong chinh xac' });
         }
 
-        const accessToken = jwt.sign({ userId: user.id }, process.env.ACCESS_TOKEN_SECRET, {
-            expiresIn: ACCESS_TOKEN_TTL,
-        });
-
         // Tạo refresh token và chỉ lưu bản băm SHA-256 trong DB
         const refreshToken = crypto.randomBytes(64).toString('hex');
         const refreshTokenHash = hashToken(refreshToken);
 
-        await Session.create({
+        const session = await Session.create({
             userId: user._id,
             refreshTokenHash,
             ...getSessionMeta(req),
             lastUsedAt: new Date(),
             expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL),
         });
+
+        // Gắn sid vào JWT để hỗ trợ thu hồi phiên tức thời cả REST lẫn Socket.IO
+        const accessToken = jwt.sign(
+            { userId: user.id, sid: String(session._id) },
+            process.env.ACCESS_TOKEN_SECRET,
+            { expiresIn: ACCESS_TOKEN_TTL }
+        );
 
         if (isMobileClient(req)) {
             return res.status(200).json({
@@ -126,45 +153,93 @@ export const signIn = async (req, res) => {
     }
 };
 
-// POST /api/auth/refresh — Refresh Token Rotation + SHA-256 hash (tương thích session plaintext cũ)
+// POST /api/auth/refresh — Refresh Token Rotation + Grace Window 15s + Reuse Detection + SHA-256 hash
 export const refreshToken = async (req, res) => {
     try {
+        if (!isOriginAllowedForCookie(req)) {
+            return res.status(403).json({ message: 'Origin không hợp lệ (CSRF protection)' });
+        }
         const token = getRefreshTokenFromReq(req);
         if (!token) {
             return res.status(401).json({ message: 'Khong tim thay refresh token' });
         }
 
+        const nowMs = Date.now();
+        const now = new Date(nowMs);
+        pruneGraceCache(nowMs);
+
         const tokenHash = hashToken(token);
+
+        // Kiểm tra Grace Window (15s): nếu client retry do rớt response, trả lại đúng cặp token mới
+        const cached = refreshGraceCache.get(tokenHash);
+        if (cached && cached.expiresAt > nowMs) {
+            const stillValid = await Session.exists({
+                _id: cached.sessionId,
+                previousRefreshTokenHash: tokenHash,
+                graceUntil: { $gt: now },
+                expiresAt: { $gt: now },
+            });
+            if (stillValid) {
+                if (isMobileClient(req) || req.body?.refreshToken) {
+                    return res.status(200).json({
+                        accessToken: cached.accessToken,
+                        refreshToken: cached.refreshToken,
+                    });
+                }
+                setRefreshCookie(res, cached.refreshToken);
+                return res.status(200).json({ accessToken: cached.accessToken });
+            }
+            refreshGraceCache.delete(tokenHash);
+        }
+
         const session = await Session.findOne({
             $or: [{ refreshTokenHash: tokenHash }, { refreshToken: token }],
         });
 
-        if (!session || session.expiresAt < new Date()) {
+        if (!session || session.expiresAt < now) {
+            // Phát hiện tái sử dụng refresh token cũ SAU grace window -> thu hồi toàn bộ chuỗi phiên!
+            const reusedSession = await Session.findOneAndDelete({
+                previousRefreshTokenHash: tokenHash,
+            });
+            if (reusedSession) {
+                disconnectSessionSockets(reusedSession._id);
+            }
             return res.status(401).json({ message: 'Refresh token het han hoac khong dung' });
         }
 
         // Xoay vòng (Rotate) refresh token mỗi lần refresh để chống tái sử dụng token bị rò
         const newRefreshToken = crypto.randomBytes(64).toString('hex');
         const newHash = hashToken(newRefreshToken);
-        const now = new Date();
+        const graceUntil = new Date(nowMs + REFRESH_GRACE_MS);
 
         await Session.updateOne(
             { _id: session._id },
             {
                 $set: {
                     refreshTokenHash: newHash,
+                    previousRefreshTokenHash: tokenHash,
+                    graceUntil,
                     lastUsedAt: now,
-                    expiresAt: new Date(now.getTime() + REFRESH_TOKEN_TTL),
+                    expiresAt: new Date(nowMs + REFRESH_TOKEN_TTL),
                 },
                 $unset: { refreshToken: '' },
             }
         );
 
         const accessToken = jwt.sign(
-            { userId: String(session.userId) },
+            { userId: String(session.userId), sid: String(session._id) },
             process.env.ACCESS_TOKEN_SECRET,
             { expiresIn: ACCESS_TOKEN_TTL }
         );
+
+        if (REFRESH_GRACE_MS > 0) {
+            refreshGraceCache.set(tokenHash, {
+                sessionId: String(session._id),
+                accessToken,
+                refreshToken: newRefreshToken,
+                expiresAt: graceUntil.getTime(),
+            });
+        }
 
         if (isMobileClient(req) || req.body?.refreshToken) {
             return res.status(200).json({
@@ -184,12 +259,18 @@ export const refreshToken = async (req, res) => {
 // POST /api/auth/signout
 export const signOut = async (req, res) => {
     try {
+        if (!isOriginAllowedForCookie(req)) {
+            return res.status(403).json({ message: 'Origin không hợp lệ (CSRF protection)' });
+        }
         const token = getRefreshTokenFromReq(req);
         if (token) {
             const tokenHash = hashToken(token);
-            await Session.deleteOne({
+            const deleted = await Session.findOneAndDelete({
                 $or: [{ refreshTokenHash: tokenHash }, { refreshToken: token }],
             });
+            if (deleted) {
+                disconnectSessionSockets(deleted._id);
+            }
             res.clearCookie('refreshToken', {
                 httpOnly: true,
                 secure: process.env.NODE_ENV === 'production',
@@ -221,7 +302,7 @@ export const listSessions = async (req, res) => {
     }
 };
 
-// DELETE /api/auth/sessions/:sessionId (protected) — đăng xuất 1 thiết bị từ xa
+// DELETE /api/auth/sessions/:sessionId (protected) — đăng xuất 1 thiết bị từ xa tức thời
 export const revokeSession = async (req, res) => {
     try {
         const { sessionId } = req.params;
@@ -235,6 +316,7 @@ export const revokeSession = async (req, res) => {
         if (!deleted) {
             return res.status(404).json({ message: 'Không tìm thấy phiên đăng nhập' });
         }
+        disconnectSessionSockets(deleted._id);
         return res.status(200).json({ message: 'Đã thu hồi phiên đăng nhập' });
     } catch (error) {
         console.error('Loi khi goi revokeSession', error);

@@ -1,8 +1,19 @@
 import fsp from 'fs/promises';
 import path from 'path';
 import BackupJob from '../../models/BackupJob.js';
+import CallLog from '../../models/CallLog.js';
 import { getBackupTempDir } from '../../middlewares/upload.js';
 import { abortUploadSession } from './googleDriveProvider.js';
+
+// Đóng các CallLog bị treo (ringing/ongoing) khi server restart làm mất CallManager trong RAM
+export const recoverStaleCalls = async () => {
+    const now = new Date();
+    const res = await CallLog.updateMany(
+        { status: { $in: ['ringing', 'ongoing'] } },
+        { $set: { status: 'ended', endedAt: now } }
+    );
+    return res.modifiedCount || 0;
+};
 
 const LEASE_EXPIRE_MS = 2 * 60 * 1000; // 2 phút
 const ORPHAN_FILE_MAX_AGE_MS = 60 * 60 * 1000; // 1 giờ
@@ -105,8 +116,9 @@ export const sweepBackupTempDir = async ({ maxOrphanAgeMs = ORPHAN_FILE_MAX_AGE_
 
 export const startBackupSweeper = () => {
     if (sweepTimer) return;
-    // Chạy ngay lúc boot
+    // Chạy ngay lúc boot: dọn BackupJob treo, CallLog treo và file tạm quá hạn
     recoverStaleJobs()
+        .then(() => recoverStaleCalls())
         .then(() => sweepBackupTempDir())
         .catch((err) => console.error('[backup-sweeper] Loi boot sweep:', err));
 

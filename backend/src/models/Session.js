@@ -14,6 +14,15 @@ const sessionSchema = new mongoose.Schema(
             unique: true,
             sparse: true,
         },
+        // Grace window (45s) cho refresh token cũ khi client rớt mạng lúc nhận response
+        previousRefreshTokenHash: {
+            type: String,
+            index: true,
+            sparse: true,
+        },
+        graceUntil: {
+            type: Date,
+        },
         // Giữ lại optional/sparse để tương thích session cũ trước khi hết hạn 14 ngày
         refreshToken: {
             type: String,
